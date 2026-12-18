@@ -1,0 +1,118 @@
+# ELMHR Go-Kit
+
+**A Raspberry Pi EmComm field kit with one big-button menu. No commands to remember, and no internet in the field.**
+Winlink mail over 1200-baud packet, APRS, net check-ins, incident channels (ICS-205), the ICS-214 activity log and
+field planning tools, from the Pi's own screen or any phone on the same WiFi. Built for working when things are "mostly dark".
+
+See it first: **[picture tour](docs/picture-tour.pdf)** (19 pages from a real kit, including the 2026 Centralia Lighted Tractor Parade).
+
+Copyright 2026 Don Chase, WQ6K. Free for non-commercial use (PolyForm Noncommercial 1.0.0, see LICENSE.md).
+Shared as-is: see **Known limits** and **Support** below.
+
+## What you get
+| Part | What it does | Address |
+|---|---|---|
+| Go-kit menu | Big buttons for everything below, plus Night (red) mode, safe shutdown, new-mail banner | `http://elmhr-pi.local:8090` |
+| Stock up for the field | At home (internet): clock, Winlink gateway list, terrain, sunspot number in one tap | menu, *Before you deploy* |
+| Winlink mail | One tap: nearest packet gateway, sends the Outbox, collects new mail (Pat) | menu; Pat at `:8080` |
+| Net check-in | Saved teams with roles ("Shelter 2"), tap a call sign to check in or out, net script | menu |
+| Incident channels (ICS-205) | Coordination / Tactical / Support channels per incident with a time period; tap to tune; big "you are on" reminder | menu |
+| APRS | Direwolf + YAAC map on the Pi's screen, APRSdroid over WiFi (KISS 8001) | menu |
+| ICS-214 log | Teams, check-ins, notes, channel changes, CSV, send by Winlink | `http://elmhr-pi.local:3000` |
+| Field tools (optional) | Which repeaters can I reach, coverage maps (SPLAT!), HF best band and antenna planner (VOACAP), saved spots | menu |
+| Clock check | Pi time against a watch or radio, fix in one tap; warns after every restart until checked | menu |
+| Go-Kit dashboard | Winlink sessions, packets heard, stations heard, audio level, power | `http://elmhr-pi.local:3000/d/elmhr-gokit` |
+
+Under the hood: Hamlib `rigctld`, Direwolf (AGW 8000 / KISS 8001), Pat, and the
+[ELMHR ICS-214 kit](https://github.com/WQ6Kradio/elmhr-ics214) (Docker: InfluxDB + Grafana).
+Everything starts by itself at power-up, and log sizes are capped to protect the SD card.
+
+## Radios
+1. Icom IC-7100   2. Icom IC-705   3. Icom IC-9700   4. Yaesu FT-991A (USB cable)
+5. Any FM radio or HT with a **Digirig** (no radio control: you tune the radio by hand)
+
+The installer asks which one. The menu then uses that radio's name, and its receive range decides which incident
+channels it can tune. To add a radio, copy a file in `radios/` and change the values (Hamlib model number from `rigctl -l`).
+
+## You need
+- Raspberry Pi 4 or 5, 32 GB+ SD card, **Raspberry Pi OS (64-bit)** with desktop (or Lite if you only use phones)
+- The Pi on your WiFi with internet for the install (about 30 minutes; the first start downloads about 1 GB)
+- The radio **on** and plugged into the Pi by USB during the install
+- Your call sign, grid square and Winlink password
+
+## Install (one command)
+Open a terminal on the Pi (or SSH in) and paste:
+```bash
+sudo apt install -y git && git clone https://github.com/WQ6Kradio/elmhr-gokit ~/elmhr-gokit && bash ~/elmhr-gokit/install.sh
+```
+It asks: call sign, grid square, a name for the Pi (default `elmhr-pi`), which radio, a PIN for the Advanced buttons,
+whether to show the menu full-screen on the Pi's screen, and whether the Pi should remember your Winlink password
+(recommended, so one tap checks mail). Then `sudo reboot`.
+
+Field tools (repeater reach, coverage maps, HF planning) are a separate, optional install (about 20 minutes):
+```bash
+bash ~/elmhr-gokit/tools/prop-install.sh
+```
+
+Running the installers again is safe: they keep your answers. To update later:
+```bash
+cd ~/elmhr-gokit && git pull && bash install.sh
+```
+
+## Before every deployment
+1. At home, with the Pi on a WiFi that has internet: menu > **Stock up for the field**. The banner at the top then says
+   "Last stocked up: (date)". It turns amber when something did not download or the stock-up is over a month old.
+2. Enter or check the incident's channels (menu > Incident channels > New incident).
+3. Pick or paste the team in the ICS-214 log.
+
+In the field the Pi needs no internet. Phones on the same WiFi as the Pi (e.g. a travel router in the kit) open the menu address.
+
+## Radio settings
+- **Icom:** CI-V USB baud 19200, CI-V USB Echo Back OFF, DATA MOD = USB, set USB AF output so the menu's packet audio level reads 30-50.
+- **FT-991A:** CAT RATE 38400, DATA PORT/MOD SOURCE = USB (DATA-FM).
+- **Digirig:** set the radio to the gateway frequency before you tap it (the menu reminds you).
+
+## Pat version
+The kit installs **Pat 1.0.0** and holds it, because Pat 1.0.1 breaks Winlink forms (ICS-213, ICS-205...) in Chromium
+with a "missing cookie" message. When a fixed Pat is released: `ELMHR_PAT_VERSION=latest bash ~/elmhr-gokit/install.sh`
+
+## Options
+- **12 V supply monitor:** a $5 INA219 board in the fused 12 V lead (wiring at the top of `supply-setup.sh`), then
+  `bash ~/elmhr-gokit/supply-setup.sh`. Amber banner at 12.0 V, red at 11.5 V; heat banner at 70 °C (amber) and 80 °C (red).
+- **Goal Zero Yeti:** `bash ~/elmhr-gokit/tools/yeti-setup.sh` shows the Yeti's charge on the menu and dashboard.
+- **PiSugar 3 / 3 Plus battery:** `bash ~/elmhr-gokit/pisugar-setup.sh` (warn at 20%, safe shutdown at 10%).
+- **Sync from a Linux home computer:** the ELMHR T14 tools can also copy incidents and repeater lists to the Pi
+  (*Sync to Go-Kit Pi*). Not needed for Stock up for the field.
+
+## For your members
+- Print `docs/quick-card.pdf`: one large-print page with a QR code to the menu and every button explained
+  (blank lines for your WiFi name, backup address and PIN). If you renamed the Pi, rebuild it with
+  `python3 tools/build-quick-card.py docs/quick-card.html` after changing the address at the top of that file.
+- Show them `docs/picture-tour.pdf`.
+
+## Menu settings
+`~/elmhr/gokit.env`: PIN, gateway distance (`GOKIT_MAXKM=50`), radio name and receive range, battery thresholds.
+Then `sudo systemctl restart elmhr-gokit`.
+Radio buttons: put your own list in `~/elmhr/gokit-modes.json` (same format as `MODES` in `gokit/gokit-control.py`).
+
+## Known limits
+- **Tested on the air with the Icom IC-7100 only.** The IC-705, IC-9700, FT-991A and Digirig profiles follow each
+  radio's manual but have not been tried on real radios yet; the first user may need to adjust a setting.
+- **Winlink on the Pi is 1200-baud packet only.** VARA FM (Windows software) does not run well on the Pi and is not included.
+- **Incident channels:** the "can it receive?" check uses the radio profile's receive ranges; digital channels (P25, DMR) are never tuned.
+- **Field tools:** predictions are a guide, not a guarantee. Terrain is SRTM (about 90 m); street-map backgrounds on
+  coverage maps need internet.
+- **Optional hardware** (INA219, Yeti, PiSugar) code is included but has had little field use.
+- Sync to Go-Kit Pi from a home computer needs Linux; Stock up for the field works without any computer.
+
+## Support
+This kit is shared as-is, free, by one volunteer. There is no promised support.
+Please use this repository's **Issues** page for problems and ideas, so other users can help and see the answers.
+When you report a problem, include a photo of the menu and the output of:
+`journalctl -u elmhr-gokit -u elmhr-direwolf -u elmhr-rigctld -n 50`
+
+## Help
+- Menu says **"Not running: Radio link"** or **"radio off?"**: the radio is off or unplugged. Turn it on, then Advanced > Restart radio link.
+- **No gateways listed**: tap **Stock up for the field** once with internet. A copy is kept for use without internet.
+- **Amber clock banner** after a restart: tap it and compare with a watch, then **The Pi clock is right** (or set it).
+- **Coverage map flat or "no terrain"**: tap **Stock up for the field** at home; it downloads terrain around home and your saved spots.

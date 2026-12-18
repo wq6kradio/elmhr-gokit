@@ -1,0 +1,37 @@
+<!doctype html><html><head><meta charset="utf-8"><title>ELMHR Go-Kit Quick Card</title><style>
+@page{size:letter;margin:0.45in}.page2{break-before:page}*{box-sizing:border-box}
+body{font:14pt/1.3 "DejaVu Sans",Arial,sans-serif;color:#000;margin:0}
+h1{font-size:26pt;margin:0}.sub{font-size:13pt;color:#333;margin:2px 0 10px}
+.top{display:flex;gap:16px;align-items:flex-start}.steps{flex:1}
+.box{border:3px solid #000;border-radius:12px;padding:8px 14px;margin-bottom:12px}
+.box h2{font-size:18pt;margin:0 0 6px}ol{margin:0;padding-left:26px}li{margin:2px 0}
+.qr{text-align:center;font-size:12pt}.url{font:bold 19pt "DejaVu Sans Mono",monospace;margin:4px 0}
+.line{display:inline-block;border-bottom:2px solid #000;min-width:230px;height:1.1em}
+table{width:100%;border-collapse:collapse}td{padding:6px 6px;vertical-align:middle;font-size:14pt}
+td:first-child{width:43%}.b{border-radius:8px;padding:5px 10px;font-weight:bold;font-size:14pt;
+-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.two{display:flex;gap:12px}.two .box{flex:1}.foot{font-size:10pt;color:#444;text-align:center;margin-top:4px}
+</style></head><body>
+<h1>ELMHR Go-Kit: Quick Card</h1><div class="sub">Winlink mail, APRS, nets and incident channels from one menu. No commands to remember.</div>
+<div class="box" style="border-color:#2f63c9"><h2>0. Before you leave home</h2>With the Pi on a WiFi that has internet, tap <span class="b" style="background:#2f63c9;color:#fff">Stock up for the field</span> and wait for <b>Done</b> (1 to 10 minutes). The bar at the top must say <b>Last stocked up:</b> with today's date. Check the incident's channels and the team.</div>
+<div class="top"><div class="steps">
+<div class="box"><h2>1. Start up</h2><ol><li>Turn on the <b>radio</b>.</li>
+<li>Plug in power to the <b>Pi</b>. Wait <b>2 minutes</b>.</li>
+<li>Join WiFi: <span class="line"></span></li>
+<li>Open the menu: scan the square, or type the address.</li></ol></div>
+<div class="box"><h2>2. The menu</h2><div class="url">elmhr-pi.local:8090</div>
+If that does not open, type:<br><span style="font:bold 17pt monospace">http://</span><span class="line" style="min-width:250px"></span><span style="font:bold 17pt monospace">:8090</span></div>
+</div><div class="qr box"><svg width="189" height="189" class="segno"><path transform="scale(7)" class="qrline" stroke="#000" d="M1 1.5h7m3 0h1m2 0h3m2 0h7m-25 1h1m5 0h1m1 0h1m1 0h1m3 0h2m2 0h1m5 0h1m-25 1h1m1 0h3m1 0h1m2 0h1m1 0h2m5 0h1m1 0h3m1 0h1m-25 1h1m1 0h3m1 0h1m2 0h1m2 0h1m1 0h1m3 0h1m1 0h3m1 0h1m-25 1h1m1 0h3m1 0h1m1 0h2m2 0h1m1 0h2m2 0h1m1 0h3m1 0h1m-25 1h1m5 0h1m4 0h2m2 0h1m2 0h1m5 0h1m-25 1h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7m-16 1h1m2 0h3m1 0h1m-17 1h1m1 0h1m1 0h1m1 0h1m2 0h3m1 0h1m1 0h2m3 0h1m2 0h1m-24 1h2m3 0h1m5 0h1m1 0h1m3 0h2m5 0h1m-24 1h1m3 0h3m1 0h4m1 0h1m2 0h1m2 0h1m1 0h3m-25 1h1m1 0h2m1 0h1m1 0h2m4 0h3m4 0h1m2 0h1m-24 1h1m5 0h8m1 0h4m2 0h1m1 0h2m-24 1h1m1 0h2m3 0h4m4 0h3m2 0h1m2 0h1m-25 1h1m2 0h2m1 0h1m3 0h1m1 0h1m3 0h1m2 0h2m1 0h3m-24 1h1m2 0h1m2 0h3m1 0h1m1 0h1m1 0h1m1 0h1m3 0h1m1 0h1m-24 1h1m1 0h2m2 0h1m3 0h1m2 0h2m1 0h6m-14 1h3m3 0h1m1 0h1m3 0h5m-25 1h7m3 0h1m2 0h4m1 0h1m1 0h1m2 0h2m-25 1h1m5 0h1m3 0h2m1 0h1m2 0h1m3 0h2m1 0h2m-25 1h1m1 0h3m1 0h1m1 0h4m1 0h2m1 0h5m-21 1h1m1 0h3m1 0h1m2 0h1m4 0h1m4 0h2m1 0h1m-23 1h1m1 0h3m1 0h1m1 0h1m1 0h1m1 0h1m1 0h2m1 0h1m1 0h3m2 0h1m-25 1h1m5 0h1m2 0h1m1 0h1m1 0h1m1 0h3m2 0h2m1 0h1m-24 1h7m1 0h2m3 0h2m1 0h1m2 0h1m3 0h2"/></svg><br>Scan with the phone camera</div></div>
+<div class="two"><div class="box"><h2>If something is wrong</h2>
+<b>"radio off?"</b>: turn the radio on, wait 30 seconds.<br>
+<b>"Not running: ..."</b>: Advanced (PIN), then the matching Restart button.<br>
+<b>Amber clock bar after a start:</b> tap it, then check the time.<br>
+<b>Red power bar:</b> plug in or charge the battery.<br>
+<b>Dark room:</b> tap <b>Night</b> (top right).</div>
+<div class="box"><h2>Advanced PIN</h2><span class="line" style="min-width:150px"></span><br>
+<span style="font-size:12pt">Ask the station lead. Keep this card with the go-kit.</span></div></div>
+<div class="foot">Page 1 of 2 &middot; the buttons are on the back</div>
+<div class="page2"><h1>ELMHR Go-Kit: The Buttons</h1><div class="sub">What each button on the menu does.</div>
+<div class="box"><h2>3. The buttons</h2><table><tr><td><div class="b" style="background:#1f7a4d;color:#fff">N7GWK-10 &nbsp; 145.630</div></td><td><b>Check Winlink mail.</b> Tap the top (nearest) one, then OK. Wait 1 to 3 minutes.</td></tr><tr><td><div class="b" style="background:#1f7a4d;color:#fff">Coordination &nbsp;145.490 &minus;</div></td><td><b>Incident channel:</b> tap to tune the radio, ready to talk. The bar at the top shows which channel you are on.</td></tr><tr><td><div class="b" style="background:#1f7a4d;color:#fff">Log it &nbsp;(Net check-in)</div></td><td><b>Net check-in:</b> tap a call on the list, or type a call (and a note), then Log it.</td></tr><tr><td><div class="b" style="background:#f5b73b;color:#111">&#9993; 2 NEW MESSAGES</div></td><td>Mail came in. <b>Tap the yellow bar</b> to read it.</td></tr><tr><td><div class="b" style="background:#2f63c9;color:#fff">APRS tracking</div></td><td>Sends your position on 144.390.</td></tr><tr><td><div class="b" style="background:#5a3fa0;color:#fff">Voice FM - mic on</div></td><td><b>Talk on the radio.</b> Use this if the microphone does nothing.</td></tr><tr><td><div class="b" style="background:#5a3fa0;color:#fff">Voice 146.520</div></td><td>National simplex calling frequency.</td></tr><tr><td><div class="b" style="background:#2a2d35;color:#fff">Read and write mail</div></td><td>Winlink mail: inbox, new message, ICS forms.</td></tr><tr><td><div class="b" style="background:#2a2d35;color:#fff">ICS-214 activity log</div></td><td>Check-ins and notes for the net.</td></tr><tr><td><div class="b" style="background:#2f63c9;color:#fff">Check the Pi clock</div></td><td>Compare with your watch. Tap <b>The Pi clock is right</b>, or set it.</td></tr><tr><td><div class="b" style="background:#8a1f2b;color:#fff">Shut down the Pi safely</div></td><td><b>Always</b> before unplugging the power.</td></tr></table></div></div>
+<div class="foot">ELMHR Go-Kit &middot; Copyright 2026 Don Chase, WQ6K &middot; Free for non-commercial use (PolyForm Noncommercial 1.0.0)</div>
+</body></html>
