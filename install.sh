@@ -195,6 +195,8 @@ services:
   grafana:
     environment:
       GF_SECURITY_ALLOW_EMBEDDING: "true"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"          # field operators open the log with no Grafana login
+      GF_AUTH_ANONYMOUS_ORG_ROLE: "Editor"       # the check-in and note forms need it
     volumes:
       - ./grafana/elmhr-pi:/dashboards-pi:ro
 EOF

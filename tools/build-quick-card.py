@@ -11,7 +11,7 @@ ROWS = [
     ("#1f7a4d", "#fff", "Coordination &nbsp;145.490 &minus;", "<b>Incident channel:</b> tap to tune the radio, ready to talk. The bar at the top shows which channel you are on."),
     ("#1f7a4d", "#fff", "Log it &nbsp;(Net check-in)", "<b>Net check-in:</b> tap a call on the list, or type a call (and a note), then Log it."),
     ("#f5b73b", "#111", "&#9993; 2 NEW MESSAGES", "Mail came in. <b>Tap the yellow bar</b> to read it."),
-    ("#2f63c9", "#fff", "APRS tracking", "Sends your position on 144.390."),
+    ("#2f63c9", "#fff", "APRS tracking", "Sends your position on 144.390 and opens the map. First time only, the map asks for a port: choose KISS over TCP, localhost, 8001."),
     ("#5a3fa0", "#fff", "Voice FM - mic on", "<b>Talk on the radio.</b> Use this if the microphone does nothing."),
     ("#5a3fa0", "#fff", "Voice 146.520", "National simplex calling frequency."),
     ("#2a2d35", "#fff", "Read and write mail", "Winlink mail: inbox, new message, ICS forms."),
