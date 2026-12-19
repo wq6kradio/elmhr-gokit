@@ -310,6 +310,13 @@ sudo systemctl enable $UNITS >/dev/null 2>&1
 sudo systemctl restart $UNITS
 BR=$(command -v chromium || command -v chromium-browser)
 mkdir -p "$HOME/.config/autostart" "$HOME/Desktop"
+# YAAC (APRS map on the Pi's own screen): Java + YAAC from its author's site, once
+if [ ! -f "$HOME/YAAC/YAAC.jar" ]; then
+  sudo apt-get install -y default-jre unzip >/dev/null || bad "Java did not install (the APRS map YAAC needs it)"
+  if curl -fsSL https://www.ka2ddo.org/ka2ddo/YAAC.zip -o /tmp/YAAC.zip; then
+    mkdir -p "$HOME/YAAC" && unzip -oq /tmp/YAAC.zip -d "$HOME/YAAC" && echo "YAAC installed in ~/YAAC"
+  else bad "Could not download YAAC (APRS map). APRS still works with APRSdroid; run install.sh again later."; fi
+fi
 # YAAC helper: runs inside the desktop session so the menu can open/close the APRS map (YAAC) on this screen
 cat > "$HOME/elmhr/yaac-helper.sh" <<'YEOF'
 #!/bin/bash

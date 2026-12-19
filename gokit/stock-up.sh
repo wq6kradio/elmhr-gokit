@@ -80,7 +80,10 @@ else
   [ -x "$P/terrain-rebuild.sh" ] || [ -f "$P/terrain-rebuild.sh" ] && bash "$P/terrain-rebuild.sh"
   echo "  $(echo $TILES | wc -w) tiles needed, $got downloaded now, $(ls "$P"/sdf/*.sdf 2>/dev/null | wc -l) ready"
   if [ $fail -gt 0 ]; then echo "  WARNING: $fail tile(s) did not download; try again"; no terrain
-  elif [ "$(ls "$P"/sdf/*.sdf 2>/dev/null | wc -l)" -eq 0 ]; then echo "  WARNING: terrain downloaded but not converted (is SPLAT! installed?)"; no terrain
+  elif ! command -v srtm2sdf >/dev/null; then
+    echo "  Terrain saved for later. Field tools (repeater reach, coverage maps) are not installed, so it is not needed yet."
+    echo "  To add them: bash ~/elmhr-gokit/tools/prop-install.sh   then Stock up for the field again."
+  elif [ "$(ls "$P"/sdf/*.sdf 2>/dev/null | wc -l)" -eq 0 ]; then echo "  WARNING: terrain downloaded but not converted; run Stock up for the field again"; no terrain
   else ok terrain; fi
 fi
 

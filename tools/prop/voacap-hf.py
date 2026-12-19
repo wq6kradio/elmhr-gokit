@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""voacap-hf.py — HF band/hour reliability tables from WQ6K (Wolf River Coil vertical)
+"""voacap-hf.py — HF band/hour reliability tables for a quarter-wave vertical (name it with HF_ANT)
 
 Usage:
   ~/elmhr/prop/voacap-hf.py                 # all targets in ~/elmhr/prop/sites/hf-targets.txt
@@ -19,6 +19,7 @@ OUT = os.path.join(P, "hf")
 TARGETS = os.path.join(P, "sites", "hf-targets.txt")
 os.makedirs(OUT, exist_ok=True)
 
+ME = os.environ.get("HOME_NAME", "HOME")[:12]
 HLAT = float(os.environ.get("HOME_LAT", "46.709415"))
 HLON = float(os.environ.get("HOME_LON", "-122.887451"))
 MODE = os.environ.get("MODE", "SSB").upper()
@@ -77,7 +78,7 @@ def deck(name, lat, lon, ssn):
         "TIME          1   24    1    1",
         "MONTH      %4d%5.2f" % (YEAR, MONTH),
         "SUNSPOT   %4.0f." % ssn,
-        "LABEL     %-20s%-20s" % ("WQ6K", name[:20]),
+        "LABEL     %-20s%-20s" % (ME, name[:20]),
         "CIRCUIT  %7s %9s %9s %9s  S     0" % (ll(HLAT, "N", "S"), ll(HLON, "E", "W"),
                                              ll(lat, "N", "S"), ll(lon, "E", "W")),
         "SYSTEM       1. 145. 3.00  90. %4.1f 3.00 0.10" % SNR,
@@ -115,7 +116,7 @@ def run(name, lat, lon, ssn):
 def table(name, rel, km, ssn):
     off = -time.timezone // 3600 + (1 if time.localtime().tm_isdst else 0)
     hdr = "%-14s %s" % ("UTC  local", " ".join("%4s" % b for b, _ in BANDS))
-    lines = ["WQ6K -> %s  (%s km)  %s  %d W  SSN %.0f  %04d-%02d" % (name, km or "?", MODE, PWR, ssn, YEAR, MONTH),
+    lines = [ME + " -> %s  (%s km)  %s  %d W  SSN %.0f  %04d-%02d" % (name, km or "?", MODE, PWR, ssn, YEAR, MONTH),
              "reliability %  (## = 90+, **nn = 50-89, . = under 10)", hdr]
     for h in range(24):
         v = rel.get(h, [0] * len(BANDS))
@@ -153,7 +154,7 @@ def main():
         best = max(range(len(BANDS)), key=lambda i: v[i])
         bb = "%-4s %3d%%" % (BANDS[best][0], round(v[best] * 100)) if v[best] >= 0.10 else "none (try later / NVIS antenna)"
         summary.append("%-14s %7s km   best now: %s" % (name, km or "?", bb))
-    print("=== RIGHT NOW (%02dZ) — %s, %d W, Wolf River Coil ===" % (now_h, MODE, PWR))
+    print("=== RIGHT NOW (%02dZ) — %s, %d W, %s ===" % (now_h, MODE, PWR, os.environ.get("HF_ANT", "quarter-wave vertical")))
     print("\n".join(summary))
     open(os.path.join(OUT, "now-%s.txt" % MODE), "w").write("\n".join(summary) + "\n")
 

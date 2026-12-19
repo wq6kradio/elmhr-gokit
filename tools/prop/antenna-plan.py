@@ -25,7 +25,7 @@ os.makedirs(ANT_DIR, exist_ok=True)
 
 # name, VOACAP type, params (see ~/itshfbc/antennas/samples/sample.23 / .38 / .41)
 CANDIDATES = [
-    ("Wolf River vertical (now)", None, "samples/sample.32"),
+    (os.environ.get("HF_ANT", "Quarter-wave vertical") + " (now)", None, "samples/sample.32"),
     ("NVIS dipole 40m @ 4 m", 23, [("Antenna Length", -0.50), ("Antenna Height", 4.0), ("Gain ab dipole", 0.0)]),
     ("Dipole 40m @ 10 m", 23, [("Antenna Length", -0.50), ("Antenna Height", 10.0), ("Gain ab dipole", 0.0)]),
     ("Random wire 16 m (53 ft) 9:1", 41, [("Slope from Hor", 20.0), ("Wire Length", 16.0), ("Feed Height", 1.5)]),
@@ -105,7 +105,7 @@ def main():
     tg = targets()
     groups = {"LOCAL <250 km": [t for t in tg if dist(t[1], t[2]) < 250],
               "REGION 250 km+": [t for t in tg if dist(t[1], t[2]) >= 250]}
-    report = ["ANTENNA PLAN — WQ6K  %s %d W  SSN %.0f  %04d-%02d" % (v.MODE, v.PWR, ssn, v.YEAR, v.MONTH),
+    report = ["ANTENNA PLAN — " + os.environ.get("HOME_NAME", "HOME")[:12] + "  %s %d W  SSN %.0f  %04d-%02d" % (v.MODE, v.PWR, ssn, v.YEAR, v.MONTH),
               "value = hours/day with >= 50 % reliability (avg over group targets)", ""]
     for gname, members in groups.items():
         if not members:

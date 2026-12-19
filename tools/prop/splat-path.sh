@@ -7,7 +7,7 @@
 # Home site override: HOME_NAME=WQ6K HOME_LAT=46.709415 HOME_LON=-122.887451 HOME_AGL=10 ERP=50
 set -euo pipefail
 P=$HOME/elmhr/prop
-HOME_NAME=${HOME_NAME:-WQ6K}; HOME_LAT=${HOME_LAT:-46.709415}; HOME_LON=${HOME_LON:--122.887451}
+HOME_NAME=${HOME_NAME:-HOME}; HOME_LAT=${HOME_LAT:-46.709415}; HOME_LON=${HOME_LON:--122.887451}
 HOME_AGL=${HOME_AGL:-10}; ERP=${ERP:-50}
 LIST=${RPT_LIST:-$P/sites/repeaters.txt}
 mkdir -p "$P/sites" "$P/paths" "$P/hgt" "$P/sdf"

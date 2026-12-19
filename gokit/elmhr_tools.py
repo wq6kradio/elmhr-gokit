@@ -185,6 +185,10 @@ def start(b, locator):
     if kind in ("rank", "hf", "ant") and not loc:
         return {"error": "Could not read the location. Use 46.6123, -123.2345 or a grid square like CN86."}
     rl_env, rl_names = spot_repeaters(b.get("spot"))
+    if kind in ("rank", "map") and not rl_names:
+        return {"error": "Your repeater list is empty. Add your local repeaters first: in Field tools, save a spot and add its "
+                         "repeaters, or type them into ~/elmhr/prop/sites/repeaters.txt (one per line: CALL LAT LON MHz), "
+                         "or copy the list from a home computer with Sync to Go-Kit Pi."}
     with LOCK:
         if JOB.get("state") == "busy":
             return {"error": "Another tool is still working. Please wait for it to finish."}
@@ -207,7 +211,7 @@ def start(b, locator):
             if not info()["voacap"]:
                 return {"error": "VOACAP is not installed yet. Run prop-install.sh on the Pi."}
             mode = b.get("mode") if b.get("mode") in HF_MODES else "SSB"
-            env = {"MODE": mode, "PWR": "100", "HOME_LAT": str(loc[0]), "HOME_LON": str(loc[1])}
+            env = {"MODE": mode, "PWR": "100", "HOME_LAT": str(loc[0]), "HOME_LON": str(loc[1]), "HOME_NAME": str(loc[2])[:12]}
             cmd = ["python3", os.path.join(P, "voacap-hf.py")]
             title = "HF from %s, %s, 100 W" % (loc[2], mode)
 
@@ -224,7 +228,7 @@ def start(b, locator):
             if not info()["voacap"]:
                 return {"error": "VOACAP is not installed yet. Run prop-install.sh on the Pi."}
             mode = b.get("mode") if b.get("mode") in HF_MODES else "SSB"
-            env = {"MODE": mode, "PWR": "100", "HOME_LAT": str(loc[0]), "HOME_LON": str(loc[1])}
+            env = {"MODE": mode, "PWR": "100", "HOME_LAT": str(loc[0]), "HOME_LON": str(loc[1]), "HOME_NAME": str(loc[2])[:12]}
             cmd = ["python3", os.path.join(P, "antenna-plan.py")]
             wire = b.get("wire") or {}
             if wire.get("kind") == "vertical":

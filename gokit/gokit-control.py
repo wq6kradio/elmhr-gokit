@@ -776,7 +776,7 @@ function clk(){const d=piNow(),p=p2;
 $('clk').innerHTML=p(d.getHours())+':'+p(d.getMinutes())+' local<br>'+p(d.getUTCHours())+':'+p(d.getUTCMinutes())+'Z'}
 M.forEach((p,i)=>{const b=document.createElement('button');if(p.mode==='FM')b.className='voice';
 b.innerHTML=p.label+'<small>'+p.sub+'</small>';b.onclick=async()=>{msg('Switching the radio...','warn');
-const j=await post('/mode',{preset:i});msg(j.ok?'Radio set: '+p.label+({starting:'. Starting the APRS map (YAAC), about 30 seconds...',closing:'. Closing the APRS map.',open:'. The APRS map is already open.'}[j.yaac]||''):'The radio did not answer. Is it turned on?',j.ok?'ok':'bad');load()};
+const j=await post('/mode',{preset:i});msg(j.ok?'Radio set: '+p.label+({first:'. Starting the APRS map (YAAC) for the first time, about 1 minute. Its setup asks a few questions: your call sign and grid, then for the port choose KISS over TCP, host localhost, port 8001.',starting:'. Starting the APRS map (YAAC), about 30 seconds...',closing:'. Closing the APRS map.',open:'. The APRS map is already open.'}[j.yaac]||''):'The radio did not answer. Is it turned on?',j.ok?(j.yaac==='first'?'warn':'ok'):'bad');load()};
 $('modes').appendChild(b)});
 async function syncPi(){const k=await post('/syncpi',{addr:$('piaddr').value.trim()});
 $('syncmsg').innerHTML=k.ok?'<b style="color:#4ade80">Sync started in the terminal window. It may ask for the Pi password. Read the steps there, then press Enter to close it.</b>':'<b style="color:#f87171">'+k.error+'</b>'}
@@ -989,6 +989,11 @@ def yaac(aprs, local):
     if cmd:
         with open(os.path.expanduser("~/elmhr/.yaac-cmd"), "w") as f:
             f.write(cmd)
+    if cmd == "start":                      # first time: YAAC's own setup asks for the port, show the settings
+        first = os.path.expanduser("~/elmhr/.yaac-first-done")
+        if not os.path.exists(first):
+            open(first, "w").close()
+            return "first"
     return {"start": "starting", "stop": "closing"}.get(cmd, "open" if aprs and running else "")
 
 

@@ -34,8 +34,8 @@ fi
 
 say "4/5 your repeater and HF target lists"
 if [ ! -s "$P/sites/repeaters.txt" ] || grep -q "46.00000" "$P/sites/repeaters.txt" 2>/dev/null; then
-  echo "Copy them from the T14 (the T14 must be on and on the same WiFi)."
-  read -rp "T14 login, e.g. don@t14.local (blank = skip): " T14
+  echo "You can copy them from a Linux ELMHR home computer, or skip and add repeaters in the go-kit menu later."
+  read -rp "Home computer with your lists (Linux ELMHR station), e.g. don@mypc.local -- most people press Enter to skip: " T14
   if [ -n "$T14" ]; then
     scp "$T14:elmhr/prop/sites/repeaters.txt" "$T14:elmhr/prop/sites/hf-targets.txt" "$P/sites/" \
       && echo "Copied repeaters.txt and hf-targets.txt from the T14." \

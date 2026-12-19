@@ -67,6 +67,10 @@ cd ~/elmhr-gokit && git pull && bash install.sh
 
 In the field the Pi needs no internet. Phones on the same WiFi as the Pi (e.g. a travel router in the kit) open the menu address.
 
+## APRS map (YAAC) first start
+The first time **APRS tracking** opens YAAC, its setup asks a few questions: enter your call sign and grid, and for the
+port choose **KISS over TCP**, host `localhost`, port `8001` (that is the kit's Direwolf). After that it opens straight to the map.
+
 ## Radio settings
 - **Icom:** CI-V USB baud 19200, CI-V USB Echo Back OFF, DATA MOD = USB, set USB AF output so the menu's packet audio level reads 30-50.
 - **FT-991A:** CAT RATE 38400, DATA PORT/MOD SOURCE = USB (DATA-FM).
@@ -112,6 +116,8 @@ When you report a problem, include a photo of the menu and the output of:
 `journalctl -u elmhr-gokit -u elmhr-direwolf -u elmhr-rigctld -n 50`
 
 ## Help
+- **`ssh` says "Connection refused"**: SSH is off on the card (Raspberry Pi Imager settings were not applied). On the Pi itself:
+  Raspberry menu > Preferences > Raspberry Pi Configuration > Interfaces > SSH on, or in a terminal `sudo systemctl enable --now ssh`.
 - Menu says **"Not running: Radio link"** or **"radio off?"**: the radio is off or unplugged. Turn it on, then Advanced > Restart radio link.
 - **No gateways listed**: tap **Stock up for the field** once with internet. A copy is kept for use without internet.
 - **Amber clock banner** after a restart: tap it and compare with a watch, then **The Pi clock is right** (or set it).
