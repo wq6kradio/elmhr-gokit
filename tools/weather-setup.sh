@@ -19,8 +19,14 @@ sudo usermod -aG i2c "$(id -un)"
 
 say "2/3 looking for the BME280"
 ADDR=""
-for a in 76 77; do sudo i2cdetect -y 1 | grep -q " $a" && { ADDR=0x$a; break; }; done
-[ -n "$ADDR" ] || { bad "No BME280 found (0x76/0x77). Check the 4 wires to pins 1, 6, 3 and 5, then run again."; sudo i2cdetect -y 1; exit 1; }
+[ -e /dev/i2c-1 ] || { bad "I2C is turned on but not ready yet. Restart the Pi (sudo reboot), then run this again."; exit 1; }
+SCAN=$(sudo timeout 20 i2cdetect -y 1 2>&1); RC=$?
+if [ $RC -eq 124 ]; then
+  bad "The sensor wires are holding the I2C line: a wire is probably on the wrong pin (often SDA/SCL swapped with ground)."
+  bad "Shut down (sudo poweroff), unplug, check: red pin 1, yellow pin 3, blue pin 5, black pin 6. Then run this again."; exit 1
+fi
+for a in 76 77; do echo "$SCAN" | grep -q " $a" && { ADDR=0x$a; break; }; done
+[ -n "$ADDR" ] || { bad "No BME280 found (0x76/0x77). Check the 4 wires to pins 1, 6, 3 and 5, then run again."; echo "$SCAN"; exit 1; }
 echo "Sensor found at $ADDR"
 read -rp "Height of your usual operating spot above sea level, in feet (for sea-level pressure, Enter to skip): " FT
 FT=$(echo "$FT" | tr -cd '0-9')

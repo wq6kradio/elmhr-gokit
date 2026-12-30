@@ -833,8 +833,9 @@ def gps_msg(m):
         GPS["present"] = bool(m.get("activated"))          # 0 when the GPS was unplugged
     elif c == "SKY":
         sats = m.get("satellites") or []
-        GPS["sats"] = m.get("uSat", sum(1 for x in sats if x.get("used")))
-        GPS["seen"] = m.get("nSat", len(sats))
+        if sats or "nSat" in m:            # u-blox: some SKY reports carry only accuracy figures, no satellites
+            GPS["sats"] = m.get("uSat", sum(1 for x in sats if x.get("used")))
+            GPS["seen"] = m.get("nSat", len(sats))
     elif c == "TPV":
         GPS["present"] = True
         GPS["fix"] = int(m.get("mode", 0)) >= 2 and "lat" in m and "lon" in m
