@@ -19,7 +19,7 @@ import elmhr_ics205  # noqa: E402  incident channel plans (ICS-205)
 
 USER = pwd.getpwuid(os.getuid()).pw_name
 T14 = os.environ.get("GOKIT_SITE", "pi") == "t14"          # same menu on the T14 (mouse), started by t14-screen.sh
-VERSION = "1.24.1"                                   # shown on the menu; bump for each release (1.24.2 ...)
+VERSION = "1.24.2"                                   # shown on the menu; bump for each release (1.24.2 ...)
 PORT = int(os.environ.get("GOKIT_PORT", "8091" if T14 else "8090"))
 PIN = os.environ.get("GOKIT_PIN", "")
 MAXKM = float(os.environ.get("GOKIT_MAXKM", "50"))
@@ -1052,7 +1052,7 @@ def admin(b):
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>ELMHR go-kit</title><style>
-html,body{touch-action:manipulation;-webkit-user-select:none;user-select:none}input,select{-webkit-user-select:text;user-select:text}
+html,body{overflow-x:hidden;max-width:100vw;touch-action:manipulation;-webkit-user-select:none;user-select:none}input,select{-webkit-user-select:text;user-select:text}
 body{margin:0;background:#0d0e12;color:#eee;font:20px system-ui,sans-serif;max-width:720px;margin:auto}
 body.night{filter:grayscale(1) sepia(1) saturate(6) hue-rotate(-50deg) brightness(.55)}
 header{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid #2a2d35}
