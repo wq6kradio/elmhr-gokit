@@ -93,9 +93,24 @@ add("timeseries", "Battery, 12 V supply and temperature", 0, 39, 24, 8,
     ' |> aggregateWindow(every: 5m, fn: mean, createEmpty: false)',
     fieldConfig={"defaults": {}, "overrides": [{"matcher": {"id": "byName", "options": "undervolt"},
                  "properties": [{"id": "custom.drawStyle", "value": "bars"}, {"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}]}]})
+WX = B + ' |> filter(fn: (r) => r._measurement == "weather")'
+F = ' |> map(fn: (r) => ({r with _value: r._value * 9.0 / 5.0 + 32.0}))'
+INHG = ' |> map(fn: (r) => ({r with _value: r._value * 0.02953}))'
+row("Weather (BME280 sensor, weather-setup.sh)", 47)
+stat("Temperature", 0, 48, WX + ' |> filter(fn: (r) => r._field == "temp_c") |> last()' + F, unit="fahrenheit", noval="no sensor")
+stat("Humidity", 4, 48, WX + ' |> filter(fn: (r) => r._field == "hum") |> last()', unit="humidity", noval="-")
+stat("Pressure at the kit", 8, 48, WX + ' |> filter(fn: (r) => r._field == "hpa") |> last()' + INHG, unit="pressurehg", decimals=2, noval="-")
+add("timeseries", "Temperature (\u00b0F)", 0, 52, 12, 8,
+    WX + ' |> filter(fn: (r) => r._field == "temp_c") |> aggregateWindow(every: 10m, fn: mean, createEmpty: false)' + F +
+    ' |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: "temperature"}))',
+    fieldConfig={"defaults": {"unit": "fahrenheit", "decimals": 0, "color": {"mode": "fixed", "fixedColor": "orange"}}, "overrides": []})
+add("timeseries", "Pressure at the kit (inHg): falling = weather getting worse", 12, 52, 12, 8,
+    WX + ' |> filter(fn: (r) => r._field == "hpa") |> aggregateWindow(every: 10m, fn: mean, createEmpty: false)' + INHG +
+    ' |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: "pressure"}))',
+    fieldConfig={"defaults": {"unit": "pressurehg", "decimals": 2, "color": {"mode": "fixed", "fixedColor": "blue"}}, "overrides": []})
 pid[0] += 1
 panels.append({"id": pid[0], "type": "text", "title": "", "gridPos": {"x": 16, "y": 1, "w": 8, "h": 4},
-               "options": {"mode": "markdown", "content": "**ELMHR Go-Kit**  \nWinlink, packet and power for this Pi.  \n"
+               "options": {"mode": "markdown", "content": "**ELMHR Go-Kit**  \nWinlink, packet, power and weather for this Pi.  \n"
                            "Copyright 2026 Don Chase, WQ6K"}})
 
 dash = {"uid": "elmhr-gokit", "title": "ELMHR Go-Kit", "tags": ["elmhr"], "timezone": "browser", "schemaVersion": 39,

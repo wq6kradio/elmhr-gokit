@@ -15,12 +15,15 @@ Shared as-is: see **Known limits** and **Support** below.
 | Go-kit menu | Big buttons for everything below, plus Night (red) mode, safe shutdown, new-mail banner | `http://elmhr-pi.local:8090` |
 | Stock up for the field | At home (internet): clock, Winlink gateway list, terrain, sunspot number in one tap | menu, *Before you deploy* |
 | Winlink mail | One tap: nearest packet gateway, sends the Outbox, collects new mail (Pat) | menu; Pat at `:8080` |
-| Net check-in | Saved teams with roles ("Shelter 2"), tap a call sign to check in or out, net script | menu |
+| Net check-in | Saved teams with roles ("Shelter 2"), tap a call sign to check in or out, Find box for big rosters, buttons by suffix / as entered / A-Z, net script | menu |
 | Incident channels (ICS-205) | Coordination / Tactical / Support channels per incident with a time period; tap to tune; big "you are on" reminder | menu |
 | APRS | Direwolf + YAAC map on the Pi's screen, APRSdroid over WiFi (KISS 8001) | menu |
 | ICS-214 log | Teams, check-ins, notes, channel changes, CSV, send by Winlink | `http://elmhr-pi.local:3000` |
 | Field tools (optional) | Which repeaters can I reach, coverage maps (SPLAT!), HF best band and antenna planner (VOACAP), saved spots | menu |
-| Clock check | Pi time against a watch or radio, fix in one tap; warns after every restart until checked | menu |
+| Clock check | Pi time against a watch or radio, fix in one tap; warns after every restart until checked (a USB GPS sets it by itself) | menu |
+| GPS (optional) | USB GPS: position, grid square and satellites on the menu; sets the clock; gateways nearest to where the kit is; Save my GPS spot for field tools; YAAC beacons your real position | menu |
+| Mesh messages (optional) | USB Meshtastic radio: read and send on the main channel, tap Log to put a message in ICS-214 | menu |
+| Weather (optional) | BME280 board: temperature, humidity, pressure and its 3-hour trend | menu |
 | Go-Kit dashboard | Winlink sessions, packets heard, stations heard, audio level, power | `http://elmhr-pi.local:3000/d/elmhr-gokit` |
 
 Under the hood: Hamlib `rigctld`, Direwolf (AGW 8000 / KISS 8001), Pat, and the
@@ -70,6 +73,7 @@ In the field the Pi needs no internet. Phones on the same WiFi as the Pi (e.g. a
 ## APRS map (YAAC) first start
 The first time **APRS tracking** opens YAAC, its setup asks a few questions: enter your call sign and grid, and for the
 port choose **KISS over TCP**, host `localhost`, port `8001` (that is the kit's Direwolf). After that it opens straight to the map.
+With a USB GPS: in YAAC add a second port, type **GPSD**, host `localhost`, port `2947`, so beacons follow you.
 
 ## Radio settings
 - **Icom:** CI-V USB baud 19200, CI-V USB Echo Back OFF, DATA MOD = USB, set USB AF output so the menu's packet audio level reads 30-50.
@@ -81,6 +85,34 @@ The kit installs **Pat 1.0.0** and holds it, because Pat 1.0.1 breaks Winlink fo
 with a "missing cookie" message. When a fixed Pat is released: `ELMHR_PAT_VERSION=latest bash ~/elmhr-gokit/install.sh`
 
 ## Options
+- **USB GPS:** a u-blox GPS dongle (e.g. VK-162 or VK-172, about $15-25). Plug it in and wait a few minutes outdoors:
+  a blue banner shows your position, grid square and satellites, and the clock is set from GPS (no internet needed).
+  Only u-blox GPS are picked up, so the GPS service never grabs the radio's USB cable.
+  With a fix, the Winlink gateway list is sorted from where the kit is (after one **Stock up** or **Refresh gateway list**
+  at home with this version), and blank locations in Field tools mean the GPS position.
+- **Meshtastic radio:** plug it into the Pi by USB, then `bash ~/elmhr-gokit/tools/mesh-setup.sh` (internet needed once).
+  It asks you to unplug and re-plug the mesh radio so the Pi learns its port and never opens the ham radio's cable.
+  Net control can send a net script (Preamble, Closing...) to the mesh in one tap: filled in, split into up to 8 short
+  numbered messages, 5 seconds apart.
+  The menu gets a **Mesh messages** section: newest first, a box to send, and **Log it in ICS-214** on each message.
+- **Notes:** the menu's **Notes** section is a big text box for your own notes, saved as plain text in `~/elmhr/notes/`
+  (saves itself 5 seconds after you stop typing). Nothing goes in the ICS-214 log unless you tap **Log it in ICS-214**
+  (the start of the note is logged). **Open in Text Editor** opens the note in Mousepad on the kit's own screen;
+  after updating, restart the Pi once so this button works. T14 **Sync to Go-Kit Pi** copies the Pi's notes to `~/elmhr/notes` on the T14.
+- **Copy to a USB stick:** after the event, plug a USB stick into the Pi and tap **Copy notes and ICS-214 to a USB stick**
+  (under Logs and mail). Every note and every ICS-214 (printable .txt and spreadsheet .csv) goes into `ELMHR/<kit>_<date>` on the stick,
+  plus a one-page `SUMMARY.txt` (each event: period, time on the air, check-ins, frequencies). The menu then lists
+  the files it read back from the stick, and ejects it: remove it when the menu says so. FAT, exFAT, NTFS or ext4 sticks.
+- **Check my sensors** (Sensors section): one tap shows GPS, weather sensor and mesh radio as green (working),
+  amber (seen, not ready: e.g. GPS still searching, BMP280 without humidity), red (set up but not answering) or grey (not set up).
+  The same cards appear at the top of the Pi screen once after each start (about 20 seconds in, for 30 seconds; Hide closes them),
+  only when at least one sensor is set up.
+- **Shakedown checklist** for the GPS, Meshtastic, weather and touchscreen parts: `docs/shakedown.md`.
+- **Weather sensor:** a 3.3 V BME280 board (about $10) on pins 1, 6, 3 and 5 (wiring at the top of the script), then
+  `bash ~/elmhr-gokit/tools/weather-setup.sh`. The menu shows temperature, humidity and pressure (trend after 3 hours) with a **Log the weather** button,
+  and the Go-Kit dashboard gets temperature and pressure graphs.
+- **Touchscreen on/off:** menu > Advanced (PIN) > **Touchscreen**. Takes effect after a restart; the mouse and arrow keys
+  keep working. To turn it back on without a mouse, open the menu from a phone and use Advanced there.
 - **12 V supply monitor:** a $5 INA219 board in the fused 12 V lead (wiring at the top of `supply-setup.sh`), then
   `bash ~/elmhr-gokit/supply-setup.sh`. Amber banner at 12.0 V, red at 11.5 V; heat banner at 70 °C (amber) and 80 °C (red).
 - **Goal Zero Yeti:** `bash ~/elmhr-gokit/tools/yeti-setup.sh` shows the Yeti's charge on the menu and dashboard.
@@ -106,6 +138,10 @@ Radio buttons: put your own list in `~/elmhr/gokit-modes.json` (same format as `
 - **Incident channels:** the "can it receive?" check uses the radio profile's receive ranges; digital channels (P25, DMR) are never tuned.
 - **Field tools:** predictions are a guide, not a guarantee. Terrain is SRTM (about 90 m); street-map backgrounds on
   coverage maps need internet.
+- **Big rosters:** the menu shows every station (use Find for 100+). The ICS-214 page shows the first 60 as buttons;
+  type any other call in its Visitor box.
+- **GPS, Meshtastic and weather:** not yet tried on a real kit. GPS: u-blox USB only. Mesh: main channel and
+  direct messages only. Weather: the sensor reads the air around it, so keep it out of the sun and away from the Pi.
 - **Optional hardware** (INA219, Yeti, PiSugar) code is included but has had little field use.
 - Sync to Go-Kit Pi from a home computer needs Linux; Stock up for the field works without any computer.
 

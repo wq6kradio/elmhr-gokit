@@ -8,7 +8,7 @@ Packet: elmhr-direwolf   Settings: ~/elmhr/gokit.env (GOKIT_PIN, GOKIT_MAXKM, EL
 Radio buttons come from MODES below, or from ~/elmhr/gokit-modes.json if that file exists (same format).
 Root actions (restart services, reboot, shut down) go through sudo and /etc/sudoers.d/elmhr-gokit.
 """
-import calendar, json, os, pwd, re, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
+import calendar, glob, json, os, pwd, re, shutil, signal, socket, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -103,7 +103,7 @@ def pat_cfg():
 def gateways(refresh=False):
     """Packet gateways from Pat's Winlink list, nearest first. Saves a copy for use without internet."""
     if not refresh and GW["data"] and time.time() - GW["t"] < 600:
-        return GW["data"]
+        return gw_here(GW["data"])
     q = "/api/rmslist?mode=packet" + ("&force-download=true" if refresh else "")
     base, tmp, err = PAT, None, ""
     if T14 and not listening(8080):        # T14: Pat's web only runs with VARA FM, so start a quiet one briefly
@@ -136,8 +136,8 @@ def gateways(refresh=False):
                 gws.append(g)
         gws.sort(key=lambda g: g["km"])
         near = [g for g in gws if g["km"] <= MAXKM] or gws[:5]
-        if near:
-            json.dump({"updated": int(time.time()), "list": near}, open(GWFILE, "w"))
+        if near:                           # "all": so the list can follow a GPS away from home
+            json.dump({"updated": int(time.time()), "list": near, "all": gws}, open(GWFILE, "w"))
     except (OSError, ValueError, KeyError, TypeError) as e:
         err = err or ("Could not download the list (%s)" % e)   # no internet / Pat busy: use the saved copy
     finally:
@@ -151,11 +151,287 @@ def gateways(refresh=False):
     data["maxkm"] = MAXKM
     data["error"] = err
     GW.update(t=time.time(), data=data)
-    return data
+    return gw_here(data)
 
 
-def t14_patweb():
+def km_between(a, b):
+    import math
+    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 12742 * math.asin(math.sqrt(h))
+
+
+def gw_here(data):
+    """Nearest first from where the kit is: the GPS position when it has a fix, else the home grid."""
+    out = {k: v for k, v in data.items() if k != "all"}
+    g = {} if T14 else gps_state()
+    out["from"] = "home"
+    if g.get("fix"):
+        here, gws = (g["lat"], g["lon"]), []
+        for x in data.get("all") or data.get("list") or []:
+            ll = elmhr_tools.grid_ll(x.get("grid") or "")
+            if ll:
+                gws.append(dict(x, km=round(km_between(here, ll))))
+        if gws:
+            gws.sort(key=lambda x: x["km"])
+            out.update(list=[x for x in gws if x["km"] <= MAXKM] or gws[:5], grid=g["grid"])
+            out["from"] = "gps"
+    return out
+
+
+def here_locator():
+    """Field tools' blank location: the GPS position when it has a fix, else Pat's grid square."""
+    g = {} if T14 else gps_state()
+    return "%.5f, %.5f" % (g["lat"], g["lon"]) if g.get("fix") else pat_cfg().get("locator", "")
+
+
+WX = {"t": 0, "d": None}
+PRESS = os.path.expanduser("~/elmhr/.pressure.json")     # pressure every 10 min, 6 hours, for the trend
+
+
+def weather():
+    """BME280 reading (weather-setup.sh) with sea-level pressure and the 3-hour trend. Cached 60 s."""
+    if T14 or os.environ.get("ELMHR_WEATHER") != "bme280":
+        return None
+    if time.time() - WX["t"] < 60:
+        return WX["d"]
+    w = elmhr_collect.weather()
+    if w and w.get("hpa"):
+        g = gps_state()
+        alt = g.get("alt") if g.get("fix") and g.get("alt") is not None else (
+            float(os.environ["ELMHR_ALT_FT"]) / 3.281 if os.environ.get("ELMHR_ALT_FT") else None)
+        if alt is not None:
+            w["slp"] = round(w["hpa"] / (1 - alt / 44330.0) ** 5.255, 1)
+        try:
+            hist = json.load(open(PRESS))
+        except (OSError, ValueError):
+            hist = []
+        now = int(time.time())
+        if not hist or now - hist[-1][0] >= 600:
+            hist = [h for h in hist if now - h[0] <= 6 * 3600] + [[now, w["hpa"]]]
+            json.dump(hist, open(PRESS, "w"))
+        old = [h for h in hist if now - h[0] >= 3 * 3600 - 300]
+        if old:
+            d = w["hpa"] - old[-1][1]
+            w["trend"] = "falling fast" if d <= -3 else "falling" if d <= -1 else "rising fast" if d >= 3 else "rising" if d >= 1 else "steady"
+    WX.update(t=time.time(), d=w)
+    return w
+
+
+def wx_log():
+    """One-tap weather note in the ICS-214 log (deployment record)."""
+    WX["t"] = 0                                       # fresh reading
+    w = weather()
+    if not w:
+        return {"error": "No weather sensor reading. Is the BME280 connected? (weather-setup.sh)"}
+    p = w.get("slp") or w.get("hpa")
+    note = "Weather: %d F (%.1f C)%s%s%s" % (round(w["temp_c"] * 9 / 5 + 32), w["temp_c"],
+                                            ", %d%% humidity" % w["hum"] if w.get("hum") is not None else "",
+                                            ", %.2f inHg%s" % (p * 0.02953, "" if w.get("slp") else " at the kit") if p else "",
+                                            ", pressure %s" % w["trend"] if w.get("trend") else "")
+    r = ics("/log", {"call": pat_cfg().get("mycall", ""), "note": note})
+    return r if r.get("error") else {"ok": True, "note": note}
+
+
+NOTES = os.path.expanduser("~/elmhr/notes")   # plain text, one file per note; T14 Sync copies them to the T14
+NOTE_RE = re.compile(r"^[\w.-]+\.txt$")
+
+
+def notes_list():
+    out = []
+    for f in sorted(glob.glob(os.path.join(NOTES, "*.txt")), key=os.path.getmtime, reverse=True)[:100]:
+        try:
+            first = next((ln.strip() for ln in open(f, errors="replace") if ln.strip()), "")
+        except OSError:
+            continue
+        out.append({"name": os.path.basename(f), "title": first[:70] or "(empty)",
+                    "t": time.strftime("%b %d %H:%M", time.localtime(os.path.getmtime(f)))})
+    return {"notes": out, "editor": T14 or os.path.exists(os.path.expanduser("~/elmhr/yaac-helper.sh"))}
+
+
+def notes(b, local):
+    """Notes section: save / open / log one line in ICS-214 / open in the Text Editor. Nothing is logged unless asked."""
+    act, name = b.get("action"), os.path.basename(str(b.get("name") or ""))
+    if name and not NOTE_RE.match(name):
+        return {"error": "bad note name"}
+    path = os.path.join(NOTES, name) if name else ""
+    if act == "save":
+        text = str(b.get("text") or "")[:100000]
+        if not text.strip():
+            return {"error": "The note is empty"}
+        os.makedirs(NOTES, exist_ok=True)
+        if not name:
+            name = "%s-%s.txt" % ("t14" if T14 else "pi", time.strftime("%Y-%m-%d_%H%M%S"))
+            path = os.path.join(NOTES, name)
+        with open(path + ".tmp", "w") as f:
+            f.write(text if text.endswith("\n") else text + "\n")
+        os.replace(path + ".tmp", path)
+        return {"ok": True, "name": name}
+    if not name or not os.path.isfile(path):
+        return {"error": "Note not found"}
+    if act == "open":
+        return {"ok": True, "name": name, "text": open(path, errors="replace").read()}
+    if act == "log":
+        words = " ".join(open(path, errors="replace").read().split())
+        note = "Note: " + (words if len(words) <= 80 else words[:77] + "...")
+        r = ics("/log", {"call": pat_cfg().get("mycall", ""), "note": note})
+        return r if r.get("error") else {"ok": True, "note": note}
+    if act == "edit":
+        if not local:
+            return {"error": "The Text Editor opens on the kit's own screen: use the menu there"}
+        if T14:
+            for cmd in (["mousepad", path], ["xed", path], ["xdg-open", path]):
+                try:
+                    subprocess.Popen(cmd, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    return {"ok": True}
+                except OSError:
+                    continue
+            return {"error": "No text editor found"}
+        if not os.path.exists(os.path.expanduser("~/elmhr/yaac-helper.sh")):
+            return {"error": "Text Editor helper not installed: run install.sh again"}
+        with open(os.path.expanduser("~/elmhr/.yaac-cmd"), "w") as f:   # the desktop helper opens Mousepad
+            f.write("edit:" + path)
+        return {"ok": True}
+    return {"error": "bad action"}
+
+
+def usb_copy():
+    """After the event: every note and every ICS-214 (text + CSV) onto a USB stick, then eject it."""
+    def helper(*a):
+        r = subprocess.run(["sudo", "-n", "/usr/local/bin/elmhr-usb"] + list(a), capture_output=True, text=True, timeout=60)
+        try:
+            return json.loads(r.stdout)
+        except ValueError:
+            return {"error": "USB helper not installed: run install.sh again"}
+    m = helper("mount")
+    if m.get("error"):
+        return m
+    out = os.path.join(m["dir"], "%s_%s" % (socket.gethostname(), time.strftime("%Y-%m-%d_%H%M")))
+    try:
+        os.makedirs(os.path.join(out, "notes"), exist_ok=True)
+        nn = 0
+        for f in glob.glob(os.path.join(NOTES, "*.txt")):
+            shutil.copy2(f, os.path.join(out, "notes"))
+            nn += 1
+        sh = ics("/shifts")
+        logs, bad, summ = 0, "", []
+        for name in sh.get("shifts", []):
+            safe = re.sub(r"[^\w.-]+", "_", name).strip("_") or "shift"
+            try:
+                for kind in ("text", "csv"):
+                    q = urllib.parse.urlencode({"shift": name})
+                    data = urllib.request.urlopen("%s/%s?%s" % (ICS, kind, q), timeout=30).read()
+                    open(os.path.join(out, "ICS214_%s.%s" % (safe, "txt" if kind == "text" else "csv")), "wb").write(data)
+                logs += 1
+                summ.append(urllib.request.urlopen("%s/summary?%s" % (ICS, q), timeout=30).read().decode())
+            except OSError:
+                bad = name
+        with open(os.path.join(out, "SUMMARY.txt"), "w") as f:      # one-page after-action summary
+            f.write("ELMHR AFTER-ACTION SUMMARY\nKit: %s    Copied: %s\nNotes: %d    ICS-214 logs: %d\n\n"
+                    % (socket.gethostname(), time.strftime("%Y-%m-%d %H:%M"), nn, logs))
+            f.write("\n".join(summ) if summ else "No ICS-214 events in the log.\n")
+        files = []                                               # read back from the stick, to confirm the copy
+        for root, _, fs in os.walk(out):
+            for n in sorted(fs):
+                fp = os.path.join(root, n)
+                files.append({"name": os.path.relpath(fp, out), "kb": max(1, round(os.path.getsize(fp) / 1024))})
+        os.sync()
+    except OSError as e:
+        helper("eject", m["mp"])
+        return {"error": "Could not write to the USB stick: %s" % e.strerror}
+    e = helper("eject", m["mp"])
+    where = "%s on %s" % (out[len(m["mp"]):].lstrip("/"), m["label"])
+    msg = "Copied %d note(s) and %d ICS-214 log(s) to %s." % (nn, logs, where)
+    if sh.get("error"):
+        msg += " ICS-214 not copied: " + sh["error"]
+    elif bad:
+        msg += " Could not copy: " + bad
+    return {"ok": True, "folder": where, "files": files,
+            "msg": msg + (" Safe to remove the stick." if e.get("ok") else " Wait a moment before removing the stick.")}
+
+
+MS = {"busy": False}
+
+
+def mesh_script(b):
+    """Net control: send a net script (ICS-214 net scripts, filled in) to the mesh, split into numbered messages."""
+    if MS["busy"]:
+        return {"error": "Still sending the last script to the mesh"}
+    name = re.sub(r"[^\w-]", "", str(b.get("name", "")))
+    s = ics("/scripts?" + urllib.parse.urlencode({"name": name, "fill": 1}))
+    if s.get("error"):
+        return s
+    words, parts, cur = " ".join(s.get("stext", "").replace("...", " ").split()).split(" "), [], ""
+    for w in words:
+        if cur and len((cur + " " + w).encode()) > 180:
+            parts.append(cur)
+            cur = w
+        else:
+            cur = (cur + " " + w).strip()
+    if cur:
+        parts.append(cur)
+    if not parts:
+        return {"error": "That script is empty"}
+    if len(parts) > 8:
+        return {"error": "Too long for the mesh (%d messages). Shorten the script, or send a short summary by hand." % len(parts)}
+    if len(parts) > 1:
+        parts = ["(%d/%d) %s" % (i + 1, len(parts), p) for i, p in enumerate(parts)]
+    first = mesh({"text": parts[0]})
+    if first.get("error"):
+        return first
+
+    def rest():
+        try:
+            for p in parts[1:]:
+                time.sleep(5)                               # gentle on the mesh: one message every 5 seconds
+                mesh({"text": p})
+        finally:
+            MS["busy"] = False
+    MS["busy"] = True
+    threading.Thread(target=rest, daemon=True).start()
+    return {"ok": True, "parts": len(parts)}
+
+
+MESH = "http://127.0.0.1:8216/mesh"
+
+
+def mesh(b=None):
+    """Meshtastic messages (elmhr-mesh service, mesh-setup.sh). b: {"text"} sends, {"log": id} logs in ICS-214."""
+    if not os.environ.get("MESH_PORT"):
+        return {"setup": False}
+    try:
+        if b and "log" in b:
+            m = next((x for x in mesh()["msgs"] if x["id"] == b["log"]), None)
+            if not m:
+                return {"error": "That message is gone. Reload the menu."}
+            who = "me" if m["mine"] else m["name"]
+            call = (re.findall(r"\b[A-Z0-9]{1,3}\d[A-Z]{1,4}\b", m["name"].upper()) or [""])[0] if not m["mine"] else ""
+            note = "Mesh %s %s: %s" % ("sent by" if m["mine"] else "from", who, m["text"])
+            r = ics("/log", {"call": call, "note": note if len(note) <= 100 else note[:97] + "..."})
+            if r.get("error"):
+                return r
+            b = {"logged": m["id"]}
+        req = urllib.request.Request(MESH, data=json.dumps(b).encode() if b else None, headers={"Content-Type": "application/json"})
+        try:
+            return dict(json.load(urllib.request.urlopen(req, timeout=20)), setup=True)
+        except urllib.error.HTTPError as e:
+            return dict(json.load(e), setup=True)
+    except (OSError, ValueError):
+        return {"setup": True, "connected": False, "msgs": [], "error": "The mesh service is not running (sudo systemctl restart elmhr-mesh)"}
+
+
+def t14_patweb(b=None):
     """T14: start Pat's web (if VARA FM did not) and open it in Firefox (Pat forms work best there)."""
+    if b and b.get("after_vara"):          # new mail: wait until VARA FM has closed, or its clean-up stops this Pat
+        def later():
+            for _ in range(60):
+                if subprocess.run(["pgrep", "-f", "[V]ARAFM.exe"], stdout=subprocess.DEVNULL).returncode:
+                    break
+                time.sleep(1)
+            time.sleep(5)
+            t14_patweb()
+        threading.Thread(target=later, daemon=True).start()
+        return {"ok": True}
     if not listening(8080):
         try:
             subprocess.Popen(["pat", "http"], start_new_session=True,
@@ -512,6 +788,146 @@ def last_sync():
         return None
 
 
+GPS = {"present": False}                      # USB GPS through gpsd (Pi only): position, satellites, clock
+
+
+def grid6(lat, lon):
+    """Maidenhead grid square, 6 characters (e.g. CN86nr)."""
+    lon, lat = lon + 180, lat + 90
+    return "%s%s%d%d%s%s" % (chr(65 + int(lon // 20)), chr(65 + int(lat // 10)), int(lon % 20 // 2), int(lat % 10),
+                             chr(97 + int(lon % 2 * 12)), chr(97 + int(lat % 1 * 24)))
+
+
+def gps_watch():
+    """Background: read gpsd (port 2947). Keeps GPS up to date and sets the clock from GPS once per start."""
+    import socket
+    while True:
+        try:
+            with socket.create_connection(("127.0.0.1", 2947), timeout=10) as sk:
+                sk.sendall(b'?WATCH={"enable":true,"json":true}\n')
+                buf = b""
+                while True:
+                    d = sk.recv(4096)
+                    if not d:
+                        break
+                    buf += d
+                    while b"\n" in buf:
+                        line, buf = buf.split(b"\n", 1)
+                        try:
+                            m = json.loads(line)
+                        except ValueError:
+                            continue
+                        gps_msg(m)
+        except OSError:
+            pass
+        GPS.clear()
+        GPS["present"] = False
+        time.sleep(15)
+
+
+def gps_msg(m):
+    c = m.get("class")
+    if c == "DEVICES":
+        GPS["present"] = bool(m.get("devices"))
+    elif c == "DEVICE":
+        GPS["present"] = bool(m.get("activated"))          # 0 when the GPS was unplugged
+    elif c == "SKY":
+        sats = m.get("satellites") or []
+        GPS["sats"] = m.get("uSat", sum(1 for x in sats if x.get("used")))
+        GPS["seen"] = m.get("nSat", len(sats))
+    elif c == "TPV":
+        GPS["present"] = True
+        GPS["fix"] = int(m.get("mode", 0)) >= 2 and "lat" in m and "lon" in m
+        GPS["t"] = int(time.time())
+        if GPS["fix"]:
+            GPS.update(lat=round(m["lat"], 5), lon=round(m["lon"], 5), grid=grid6(m["lat"], m["lon"]),
+                       alt=round(m["altHAE"] if "altHAE" in m else m.get("alt", 0)) if ("altHAE" in m or "alt" in m) else None)
+            gps_clock(m.get("time", ""))
+
+
+def gps_clock(iso):
+    """Set the Pi clock from GPS time once per start (no internet needed)."""
+    if GPS.get("clock") or not iso:
+        return
+    try:
+        secs = calendar.timegm(time.strptime(iso[:19], "%Y-%m-%dT%H:%M:%S"))
+    except ValueError:
+        return
+    if clock_checked() and abs(secs - time.time()) < 2:
+        GPS["clock"] = True
+        return
+    if abs(secs - time.time()) < 2 or sudo("/usr/local/bin/elmhr-setclock", str(secs)):
+        mark_clock()
+        GPS["clock"] = True
+
+
+def gps_state():
+    g = dict(GPS)
+    if g.get("t") and time.time() - g["t"] > 30:       # gpsd quiet: GPS unplugged
+        g["fix"] = False
+    return g
+
+
+def usb_vendors():
+    out = set()
+    for f in glob.glob("/sys/bus/usb/devices/*/idVendor"):
+        try:
+            out.add(open(f).read().strip().lower())
+        except OSError:
+            pass
+    return out
+
+
+def sensors():
+    """Check my sensors: is each optional sensor plugged in, set up and giving readings? ok / warn / bad / off."""
+    res = []
+    g, ublox = gps_state(), "1546" in usb_vendors()
+    if g.get("fix"):
+        res.append(("GPS", "ok", "Working: %s, %d satellites in use%s" % (g.get("grid", ""), g.get("sats", 0),
+                                                                     ", clock set by GPS" if g.get("clock") else "")))
+    elif not ublox:
+        res.append(("GPS", "off", "Not plugged in (only u-blox USB GPS work: lsusb shows 1546)"))
+    elif not GPS.get("present") and not g.get("t"):
+        res.append(("GPS", "bad", "Plugged in, but the GPS service is not answering: sudo systemctl restart gpsd"))
+    else:
+        res.append(("GPS", "warn", "Plugged in, searching: %d satellites seen. Put it where it sees the sky (first fix up to 5 min)"
+                    % g.get("seen", 0)))
+    if os.environ.get("ELMHR_WEATHER") != "bme280":
+        res.append(("Weather", "off", "Not set up (bash ~/elmhr-gokit/tools/weather-setup.sh)"))
+    else:
+        WX["t"] = 0
+        w = weather()
+        if not w or w.get("temp_c") is None:
+            res.append(("Weather", "bad", "Set up, but no reading: check the 4 wires (pins 1, 6, 3, 5)"))
+        elif w.get("hum") is None:
+            res.append(("Weather", "warn", "Working, but it is a BMP280 (no humidity): %d F, %.2f inHg"
+                        % (round(w["temp_c"] * 9 / 5 + 32), w["hpa"] * 0.02953)))
+        else:
+            res.append(("Weather", "ok", "Working: %d F, %d%% humidity, %.2f inHg at the kit"
+                        % (round(w["temp_c"] * 9 / 5 + 32), w["hum"], w["hpa"] * 0.02953)))
+    if not os.environ.get("MESH_PORT"):
+        res.append(("Mesh radio", "off", "Not set up (bash ~/elmhr-gokit/tools/mesh-setup.sh)"))
+    else:
+        m = mesh()
+        if m.get("error") and "not running" in m["error"]:
+            res.append(("Mesh radio", "bad", m["error"]))
+        elif not m.get("connected"):
+            res.append(("Mesh radio", "bad", "Set up, but the Meshtastic radio is not connected: is it plugged in and on?"))
+        else:
+            res.append(("Mesh radio", "ok", "Connected" + (" as %s" % m["me"] if m.get("me") else "")))
+    return {"sensors": [{"name": a, "state": b, "text": c} for a, b, c in res]}
+
+
+TOUCH_OFF = "/etc/udev/rules.d/90-elmhr-touch-off.rules"
+
+
+def touch_set(on):
+    """Touchscreen on/off (mouse and keyboard keep working). Takes full effect after a restart."""
+    if not sudo("/usr/local/bin/elmhr-touch", "on" if on else "off"):
+        return {"ok": False, "error": "Could not change the touchscreen (update the go-kit: run install.sh again)"}
+    return {"ok": True, "touch": on}
+
+
 def status():
     out, rc = rig("f", "m") if not MANUAL else ([], 1)
     freq = int(out[0]) if rc == 0 and out and out[0].isdigit() else None
@@ -538,7 +954,8 @@ def status():
             "services": services, "power": {} if T14 else elmhr_collect.power(), "site": "t14" if T14 else "pi", "conn": CONN, "mail": MAIL,
             "warn_pct": WARN_PCT, "off_pct": OFF_PCT, "alerts": ALERTS,
             "yeti": None if T14 else elmhr_tools.yeti(), "sync": None if T14 else last_sync(), "clock_ok": T14 or clock_checked(), "now": int(time.time()), "job": elmhr_tools.JOB,
-            "pw_saved": bool(cfg.get("secure_login_password")), "call": cfg.get("mycall", ""), "manual": MANUAL}
+            "pw_saved": bool(cfg.get("secure_login_password")), "call": cfg.get("mycall", ""), "manual": MANUAL,
+            "gps": None if T14 else gps_state(), "touch": T14 or not os.path.exists(TOUCH_OFF), "weather": weather()}
 
 
 def ics(path, body=None):
@@ -567,6 +984,8 @@ def net(b):
         return ics("/checkin", {"call": call})
     if a == "note":
         return ics("/log", {"call": call, "note": str(b.get("note", ""))})
+    if a == "sort":
+        return ics("/roster", {"action": "sort", "team": str(b.get("team", "")), "sort": str(b.get("sort", ""))})
     return {"error": "unknown action"}
 
 
@@ -622,6 +1041,8 @@ def admin(b):
     if a == "refresh":
         d = gateways(refresh=True)
         return {"ok": not d["saved"], "error": "No internet: kept the saved list"}
+    if a in ("touch_on", "touch_off"):
+        return touch_set(a == "touch_on")
     if a in ADMIN:
         return {"ok": sudo(*ADMIN[a])}
     return {"ok": False, "error": "unknown action"}
@@ -653,7 +1074,7 @@ a.btn{background:#2a2d35}button.off{background:#8a1f2b}button.adv{background:#2a
 .foot{color:#777;font-size:13px;text-align:center;padding:18px}
 .banner{display:none;margin:10px 14px 0;padding:16px 18px;border-radius:14px;font:700 24px system-ui,sans-serif;line-height:1.3}
 .banner small{display:block;font-weight:400;font-size:18px;margin-top:4px}
-#batt,.banner.red{background:#8a1f2b;color:#fff}.banner.amber{background:#f5b73b;color:#111}#mail{background:#f5b73b;color:#111;cursor:pointer}#sync{display:block;font-size:15px;padding:8px 12px}#sync.ok{background:#1d3b2a;color:#cfe9d8}
+#batt,.banner.red{background:#8a1f2b;color:#fff}.banner.amber{background:#f5b73b;color:#111}.banner.gps{background:#1e3a5f;color:#fff;font-size:20px}#mail{background:#f5b73b;color:#111;cursor:pointer}#sync{display:block;font-size:15px;padding:8px 12px}#sync.ok{background:#1d3b2a;color:#cfe9d8}
 input{box-sizing:border-box;width:100%;min-height:60px;border-radius:12px;border:2px solid #3a3f4b;background:#181b21;color:#fff;
 font:22px system-ui,sans-serif;padding:8px 14px}
 .grid{padding:0 14px 10px;display:grid;grid-template-columns:1fr 1fr;gap:8px}
@@ -664,7 +1085,8 @@ button.tool{background:#6b4a14}.subh{margin:14px 0 2px;color:#e6b35a;font-weight
 #toolfiles a{color:#8ab4ff;font-size:17px}.t14 .pionly{display:none!important}.t14only{display:none}.t14 .t14only{display:grid;margin-top:10px}
 .t14 button,.t14 .btn,.t14 select{cursor:pointer}</style></head><body>
 <header><h1>ELMHR Go-Kit <span id="call"></span></h1><div id="clk"></div><button class="nb" onclick="night()">Night</button></header>
-<div class="pionly"><div class="banner" id="yeti"></div><div class="banner" id="heat"></div><div class="banner" id="v12"></div><div class="banner" id="batt"></div></div><div class="banner" id="mail" onclick="seen()"></div><div id="onch" style="display:none;margin:10px 14px 0;padding:12px 18px;border-radius:14px;cursor:pointer" onclick="$('incsel').scrollIntoView({block:'center'})"></div><div class="banner amber pionly" id="clockw" onclick="ckOpen(1)" style="cursor:pointer">&#9888; The Pi has restarted and its clock has not been checked. Log times may be wrong.<small>Tap here to check the time.</small></div><div class="banner pionly" id="sync"></div>
+<div id="bootsens" style="display:none;margin:10px 14px 0;border:3px solid #3a6ea5;border-radius:14px;padding:10px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b style="font:700 20px system-ui,sans-serif">Sensors at start-up</b><button class="adv" style="min-height:48px;width:auto;padding:0 18px" onclick="$('bootsens').style.display='none'">Hide</button></div><div id="bootlist" style="display:grid;gap:8px"></div></div>
+<div class="pionly"><div class="banner" id="yeti"></div><div class="banner" id="heat"></div><div class="banner" id="v12"></div><div class="banner" id="batt"></div><div class="banner gps" id="gps"></div><div class="banner gps" id="wx"></div><div class="btns" id="wxlogb" style="display:none;margin-top:10px"><button class="adv" onclick="wxLog()">Log the weather<small>puts the reading in the ICS-214 log</small></button></div></div><div class="banner" id="mail" onclick="seen()"></div><div id="onch" style="display:none;margin:10px 14px 0;padding:12px 18px;border-radius:14px;cursor:pointer" onclick="$('incsel').scrollIntoView({block:'center'})"></div><div class="banner amber pionly" id="clockw" onclick="ckOpen(1)" style="cursor:pointer">&#9888; The Pi has restarted and its clock has not been checked. Log times may be wrong.<small>Tap here to check the time.</small></div><div class="banner pionly" id="sync"></div>
 <div class="st"><div class="box"><div class="k">Radio</div><div class="v" id="f">-</div><div class="sm" id="m">-</div></div>
 <div class="box"><div class="k">Systems</div><div class="sm" id="s">checking...</div><div class="sm" id="pw"></div></div></div>
 <div class="msg" id="msg"></div>
@@ -687,17 +1109,31 @@ button.tool{background:#6b4a14}.subh{margin:14px 0 2px;color:#e6b35a;font-weight
 <div class="btns" id="netstart" style="display:none"><input id="netname" placeholder="Net name, e.g. Centralia ARES net">
 <select id="netteam"></select>
 <button onclick="netGo('start')">Start the net<small>opens a new ICS-214 log</small></button></div>
-<div id="netrun" style="display:none"><div class="grid" id="roster"></div>
+<div id="netrun" style="display:none"><div class="btns"><input id="nfind" placeholder="Find: type part of a call, name or role" autocapitalize="characters" autocomplete="off" oninput="netShow()" onkeydown="if(event.key==='Enter')netFindGo()">
+<select id="nsort" onchange="netSort()"><option value="suffix">Order: by suffix (ROJ, K...)</option><option value="team">Order: as entered in the team</option><option value="call">Order: by call sign A-Z</option></select></div>
+<div class="info" id="nfound" style="display:none"></div><div class="grid" id="roster"></div>
 <div class="btns"><input id="nc" placeholder="Callsign" autocapitalize="characters" autocomplete="off">
 <input id="nn" placeholder="Note (optional)" maxlength="100">
 <button class="gw" onclick="logIt()">Log it<small>check-in, or the note if you typed one</small></button>
 <button class="adv" onclick="netGo('end')">End the net</button></div></div>
 <div id="radiowrap"><h2>Radio</h2><div class="btns" id="modes"></div></div>
+<div id="meshbox" style="display:none"><h2>Mesh messages (Meshtastic)</h2><div class="info" id="meshinfo"></div>
+<div class="btns"><input id="mtext" placeholder="Message to the mesh (main channel)" maxlength="200" onkeydown="if(event.key==='Enter')meshSend()">
+<button class="gw" onclick="meshSend()">Send to the mesh<small>main channel, everyone on it sees it</small></button></div>
+<div class="btns" id="meshscr" style="margin-top:10px"></div><div class="btns" id="meshlist"></div></div>
+<h2>Notes</h2><div class="info" id="noteinfo">Your own notes, saved on the kit. Not in the ICS-214 log unless you tap Log it.</div>
+<div class="btns"><textarea id="notetxt" rows="7" placeholder="Type a note..." oninput="noteDirty()" style="box-sizing:border-box;width:100%;border-radius:12px;border:2px solid #3a3f4b;background:#181b21;color:#fff;font:20px system-ui,sans-serif;padding:10px 14px;-webkit-user-select:text;user-select:text"></textarea>
+<button class="gw" onclick="noteSave()">Save the note<small id="notestate">new note</small></button>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><button class="adv" onclick="noteNew()">New note<small>clears the box</small></button>
+<button class="adv" onclick="noteLog()">Log it in ICS-214<small>the start of the note goes in the log</small></button></div>
+<button class="adv" id="noteed" style="display:none" onclick="noteEdit()">Open in Text Editor<small>for long notes, on this screen</small></button></div>
+<div class="btns" id="notelist" style="margin-top:10px"></div>
 <h2>Field tools</h2><div class="info" id="toolinfo">Loading tools...</div>
 <div class="btns" id="toolbox" style="display:none"><select id="spot" onchange="pick()"></select>
 <input id="where" placeholder="Where? 46.6123, -123.2345 or grid CN86">
-<div class="info" style="padding:0">Blank = your Pat grid square. Copy the numbers from Google Maps by long-pressing a spot.</div>
+<div class="info" style="padding:0" id="whereinfo">Blank = your Pat grid square. Copy the numbers from Google Maps by long-pressing a spot.</div>
 <div class="grid" style="padding:0"><button onclick="spotSave()">Save this spot</button><button onclick="spotDel()">Forget spot</button></div>
+<button class="gw pionly" id="gpsspot" style="display:none" onclick="gpsSpot()">Save my GPS spot<small>names where the kit is now, for the tools below</small></button>
 <div id="spotrpt" style="display:none"><div class="info" style="padding:0" id="srinfo"></div><div class="grid" style="padding:0" id="srlist"></div>
 <div class="grid" style="padding:0"><input id="rcall" placeholder="Repeater call" autocapitalize="characters"><input id="rfreq" inputmode="decimal" placeholder="Output MHz"></div>
 <input id="rwhere" placeholder="Repeater location 46.6123, -123.2345"><button class="adv" onclick="rptAdd()">Add repeater to this spot</button></div>
@@ -712,6 +1148,8 @@ button.tool{background:#6b4a14}.subh{margin:14px 0 2px;color:#e6b35a;font-weight
 <div id="toolres"><pre id="toolout"></pre><div id="toolfiles"></div><div class="btns" id="toolx" style="display:none"><button class="tool" style="background:#3a3f4b" onclick="toolClose()">\u2715 Close this result</button></div></div>
 <div id="viewer" style="display:none;position:fixed;inset:0;background:#111;z-index:9;flex-direction:column"><button onclick="unview()" style="min-height:64px;margin:8px;background:#1f4e8c">&#9664; Back to the menu</button>
 <div class="info" id="vnote" style="padding:0 12px 6px"></div><div id="vmap" style="flex:1;display:flex;background:#222"></div></div>
+<div class="pionly"><h2>Sensors</h2><div class="btns"><button class="adv" onclick="sensCheck(this)">Check my sensors<small>GPS, weather sensor and mesh radio: seen and working?</small></button>
+<div id="senslist" style="display:none;gap:8px"></div></div></div>
 <div class="pionly"><h2>Clock</h2><div class="btns"><button onclick="ckOpen()">Check the Pi clock<small>compare with a watch or radio, fix it in one tap</small></button>
 <div id="ck" style="display:none"><div class="info" style="padding:0">Pi clock now:</div><div id="ckpi" style="font-size:34px;font-weight:700;padding:4px 0 10px"></div>
 <div class="info" style="padding:0">Type the time on your watch or radio:</div>
@@ -724,7 +1162,9 @@ button.tool{background:#6b4a14}.subh{margin:14px 0 2px;color:#e6b35a;font-weight
 <h2>Logs and mail</h2><div class="btns">
 <a class="btn" id="pat" href="#">Read and write mail<small>Winlink (Pat)</small></a>
 <a class="btn" id="ics" href="#">ICS-214 activity log<small>who checked in, notes</small></a>
-<a class="btn pionly" id="dash" href="#">Go-kit dashboard<small>mail sessions, packets heard, power</small></a></div>
+<a class="btn pionly" id="dash" href="#">Go-kit dashboard<small>mail sessions, packets heard, power</small></a>
+<button class="adv pionly" onclick="usbCopy(this)">Copy notes and ICS-214 to a USB stick<small>after the event: plug the stick into the Pi, tap, wait</small></button>
+<div class="info" id="usblist" style="display:none;border:2px solid #2f9e5b;border-radius:12px;padding:10px 14px"></div></div>
 <div class="t14only btns"><button class="adv" onclick="act('refresh','Refreshing gateway list')">Refresh gateway list<small>from the internet</small></button>
 <button class="adv" onclick="act('restart_radio','Restarting radio link')">Restart radio link<small>after re-plugging the IC-7100 USB</small></button><div class="info" id="t14msg"></div></div>
 <div class="t14only" id="vverbox"><h2>VARA FM version</h2><div class="info" id="vvinfo">Which VARA FM program the gateway buttons and the VARA FM launcher start.</div><div class="btns" id="vvers"></div></div>
@@ -741,6 +1181,7 @@ button.tool{background:#6b4a14}.subh{margin:14px 0 2px;color:#e6b35a;font-weight
 <button onclick="act('restart_packet','Restarting packet modem')">Restart packet modem<small>Direwolf</small></button>
 <button onclick="act('restart_winlink','Restarting Winlink')">Restart Winlink<small>Pat</small></button>
 <button onclick="act('exit_kiosk','Closing full screen')">Exit full screen<small>back to the Pi's desktop (menu returns at next start)</small></button>
+<button class="pionly" id="touchb" onclick="touchGo()">Touchscreen: on<small>tap to turn it off (mouse and keys keep working)</small></button>
 <button onclick="act('reboot','Restarting the Pi')">Restart the Pi<small>back in about 2 minutes</small></button>
 <div class="info" id="lvl"></div></div></div></div>
 <div class="foot">ELMHR &middot; Copyright 2026 Don Chase, WQ6K</div>
@@ -776,7 +1217,7 @@ function clk(){const d=piNow(),p=p2;
 $('clk').innerHTML=p(d.getHours())+':'+p(d.getMinutes())+' local<br>'+p(d.getUTCHours())+':'+p(d.getUTCMinutes())+'Z'}
 M.forEach((p,i)=>{const b=document.createElement('button');if(p.mode==='FM')b.className='voice';
 b.innerHTML=p.label+'<small>'+p.sub+'</small>';b.onclick=async()=>{msg('Switching the radio...','warn');
-const j=await post('/mode',{preset:i});msg(j.ok?'Radio set: '+p.label+({first:'. Before the APRS map (YAAC) opens the first time: its setup will ask your call sign and grid, and for the port choose KISS over TCP, host localhost, port 8001. Note these, then tap APRS tracking again to open the map.',starting:'. Starting the APRS map (YAAC), about 30 seconds...',closing:'. Closing the APRS map.',open:'. The APRS map is already open.'}[j.yaac]||''):'The radio did not answer. Is it turned on?',j.ok?(j.yaac==='first'?'warn':'ok'):'bad');load()};
+const j=await post('/mode',{preset:i});msg(j.ok?'Radio set: '+p.label+({first:'. Before the APRS map (YAAC) opens the first time: its setup will ask your call sign and grid, and for the port choose KISS over TCP, host localhost, port 8001. With a USB GPS plugged in, also add a port: GPSD, host localhost, port 2947, so your beacons show where you really are. Note these, then tap APRS tracking again to open the map.',starting:'. Starting the APRS map (YAAC), about 30 seconds...',closing:'. Closing the APRS map.',open:'. The APRS map is already open.'}[j.yaac]||''):'The radio did not answer. Is it turned on?',j.ok?(j.yaac==='first'?'warn':'ok'):'bad');load()};
 $('modes').appendChild(b)});
 async function syncPi(){const k=await post('/syncpi',{addr:$('piaddr').value.trim()});
 $('syncmsg').innerHTML=k.ok?'<b style="color:#4ade80">Sync started in the terminal window. It may ask for the Pi password. Read the steps there, then press Enter to close it.</b>':'<b style="color:#f87171">'+k.error+'</b>'}
@@ -792,7 +1233,7 @@ async function syncInit(){if(SITE!=='t14')return;$('syncbox').style.display='blo
 let VRES=null;
 async function vgws(){if(SITE!=='t14')return;const j=await (await fetch('/vara')).json(),box=$('vgws');$('varabox').style.display='block';
 if(j.result!==VRES){const first=VRES!==null;VRES=j.result;const ok=j.result.startsWith('ok'),c=j.result.split(' ')[1]||'';
-if(ok&&j.new&&first){post('/patweb',{});msg(j.new+' new message'+(j.new>1?'s':'')+': opening Pat in Firefox','ok')}$('vres').innerHTML=j.result?
+if(ok&&j.new&&first){post('/patweb',{after_vara:1});msg(j.new+' new message'+(j.new>1?'s':'')+': Pat opens in Firefox once VARA FM has closed (about 20 seconds)','ok')}$('vres').innerHTML=j.result?
 '<b style="color:'+(ok?'#4ade80':'#f87171')+'">'+(ok?'Mail checked by VARA FM through '+c+': '+(j.new?j.new+' new message'+(j.new>1?'s':'')+', Pat opens in Firefox to read '+(j.new>1?'them':'it'):'no new messages')+'. VARA FM has closed; Read and write mail opens Pat any time.':c+' did not answer by VARA FM (or the link dropped). VARA FM has closed; click the same or the next gateway.')+'</b>':''}
 if(!j.list.length){$('vinfo').textContent='No VARA FM gateway list yet. Click Refresh gateway list below.';box.innerHTML='';return}
 $('vinfo').textContent=(j.running?'VARA FM is running. ':'')+'Nearest first. Click one: VARA FM starts in a terminal window, the IC-7100 tunes and Pat checks mail; the window closes by itself afterwards. Clicking another gateway first closes the old one. List from '+new Date(j.updated*1000).toLocaleDateString()+'.';
@@ -806,7 +1247,7 @@ if(!j.list.length){$('gwinfo').textContent=(SITE==='t14'?'No gateway list yet. C
 j.list.forEach(g=>{const b=document.createElement('button');b.className='gw';
 b.innerHTML=g.call+'<span>'+(g.khz/1000).toFixed(3)+'</span><small>'+g.km+' km away'+(g.km>j.maxkm?' (nothing closer)':'')+'</small>';
 b.onclick=()=>connect(g);box.appendChild(b)});
-$('gwinfo').textContent='Nearest first. Tap one to send and receive mail. List from '+new Date(j.updated*1000).toLocaleDateString()+(j.saved?' (saved copy)':'')+'.'}
+$('gwinfo').textContent=(j.from==='gps'?'Nearest to where the kit is now (GPS, grid '+j.grid+'). ':'Nearest first. ')+'Tap one to send and receive mail. List from '+new Date(j.updated*1000).toLocaleDateString()+(j.saved?' (saved copy)':'')+'.'}
 async function connect(g){if(ST.conn&&ST.conn.state==='busy')return msg('Already connecting, please wait.','warn');
 if(!confirm((ST.manual?'First set the radio to '+(g.khz/1000).toFixed(3)+' MHz FM by hand.\\n\\n':'')+'Check Winlink mail through '+g.call+' on '+(g.khz/1000).toFixed(3)+' MHz?'))return;
 if(!ST.pw_saved)openPat();
@@ -816,6 +1257,70 @@ const j=await post('/admin',{pin:p,action:'check'});if(!j.ok)return msg('Wrong P
 $('adv').style.display=$('adv').style.display==='grid'?'none':'grid'}
 async function act(a,t){if(a==='reboot'&&!confirm('Restart the Pi now?'))return;msg(t+'...','warn');const tm=$('t14msg');tm.textContent=t+'... (up to a minute)';
 const j=await post('/admin',{pin:PIN,action:a});msg(j.ok?t+': done':(j.error||t+': failed'),j.ok?'ok':'bad');tm.textContent=$('msg').textContent;if(a==='refresh')gws()}
+async function touchGo(){const on=!ST.touch;
+if(!confirm(on?'Turn the touchscreen back on?\\n\\nIt works again after the Pi restarts.':'Turn the touchscreen off?\\n\\nThe mouse and arrow keys keep working. It stops answering touches after the Pi restarts. To turn it back on: Advanced (PIN) here, or from a phone.'))return;
+const j=await post('/admin',{pin:PIN,action:on?'touch_on':'touch_off'});if(!j.ok)return msg(j.error||'Could not change the touchscreen','bad');ST.touch=on;touchShow();
+if(confirm('Touchscreen will be '+(on?'on':'off')+' after a restart. Restart the Pi now?'))post('/admin',{pin:PIN,action:'reboot'}).then(()=>msg('Restarting the Pi','warn'));else msg('Touchscreen '+(on?'on':'off')+' after the next restart','ok')}
+function touchShow(){$('touchb').innerHTML=ST.touch?'Touchscreen: on<small>tap to turn it off (mouse and keys keep working)</small>':'Touchscreen: OFF<small>tap to turn it back on</small>'}
+function gpsShow(g){const b=$('gps'),fx=!!(g&&g.fix);$('gpsspot').style.display=fx?'block':'none';
+$('whereinfo').textContent=fx?'Blank = where the GPS says the kit is now. Or copy numbers from Google Maps by long-pressing a spot.':'Blank = your Pat grid square. Copy the numbers from Google Maps by long-pressing a spot.';
+if(!g||!g.present){b.style.display='none';return}b.style.display='block';
+if(!g.fix){b.innerHTML='GPS: looking for satellites'+(g.seen?' ('+g.seen+' seen)':'')+'... Outdoors with a view of the sky works best.';return}
+b.innerHTML='GPS: '+Math.abs(g.lat).toFixed(5)+(g.lat<0?' S':' N')+', '+Math.abs(g.lon).toFixed(5)+(g.lon<0?' W':' E')+' &middot; grid '+g.grid+(g.alt!=null?' &middot; '+Math.round(g.alt*3.281)+' ft':'')+(g.sats!=null?' &middot; '+g.sats+' satellites':'')+(g.clock?' &middot; clock set by GPS':'')}
+async function gpsSpot(){const g=ST.gps;if(!g||!g.fix)return msg('The GPS has no fix yet','warn');
+const n=prompt('Name for this spot, e.g. Fairgrounds (GPS: '+g.lat.toFixed(5)+', '+g.lon.toFixed(5)+')');if(!n)return;
+const w=g.lat.toFixed(5)+', '+g.lon.toFixed(5),j=await post('/spots',{action:'save',name:n,where:w});if(j.error)return msg(j.error,'bad');
+spotList(j.spots);$('spot').value=n.trim();$('where').value=w;spotRpt();msg('Spot saved from GPS: '+n,'ok')}
+async function usbCopy(b){b.disabled=true;msg('Copying to the USB stick... do not remove it','ok');
+try{const j=await post('/usb',{});msg(j.error||j.msg,j.error?'bad':'ok');const L=$('usblist');
+if(j.files){L.style.display='block';L.innerHTML='<b>On the stick now: '+esc(j.folder)+'</b><br>'+j.files.map(f=>esc(f.name)+' \u00b7 '+f.kb+' KB').join('<br>')}else L.style.display='none'}
+catch(e){msg('Copy did not finish: check the stick','bad')}b.disabled=false}
+let MSCR=0;async function meshScripts(){if(MSCR)return;const j=await (await fetch('/meshscripts')).json();const L=$('meshscr');L.innerHTML='';
+(j.scripts||[]).forEach(s=>{const b=document.createElement('button');b.className='adv';b.innerHTML='Send '+esc(s.label)+' to the mesh<small>net script, filled in, a few short messages</small>';
+b.onclick=async()=>{if(!confirm('Send the '+s.label+' script to everyone on the mesh?'))return;const k=await post('/meshscript',{name:s.value});
+msg(k.error||('Sending '+s.label+' to the mesh: '+k.parts+' message(s), 5 seconds apart'),k.error?'bad':'ok');MSIG='';setTimeout(meshLoad,2000)};L.appendChild(b)});MSCR=1}
+function sensRender(L,list){const C={ok:['#1f6f43','#fff','\u2713'],warn:['#f5b73b','#111','!'],bad:['#8a1f2b','#fff','\u2717'],off:['#262a33','#bbb','-']};
+L.innerHTML=list.map(x=>{const c=C[x.state]||C.off;return '<div style="background:'+c[0]+';color:'+c[1]+';border-radius:12px;padding:12px 16px;font:18px system-ui,sans-serif"><b>'+c[2]+' '+esc(x.name)+'</b><br>'+esc(x.text)+'</div>'}).join('')}
+async function sensCheck(b){b.disabled=true;const L=$('senslist');L.style.display='grid';L.innerHTML='<div class="info">Checking...</div>';
+try{const j=await (await fetch('/sensors')).json();sensRender(L,j.sensors)}catch(e){L.innerHTML='<div class="info">Could not check the sensors</div>'}b.disabled=false}
+async function bootSens(){try{const j=await (await fetch('/sensors_boot')).json();if(!j.show)return;sensRender($('bootlist'),j.sensors);$('bootsens').style.display='block';
+setTimeout(()=>{$('bootsens').style.display='none'},30000)}catch(e){}}
+if(SITE!=='t14')setTimeout(bootSens,20000);
+async function wxLog(){const j=await post('/wxlog',{});msg(j.error||'Logged: '+j.note,j.error?'bad':'ok')}
+function wxShow(w){const b=$('wx');$('wxlogb').style.display=w?'grid':'none';if(!w){b.style.display='none';return}b.style.display='block';
+const f=Math.round(w.temp_c*9/5+32),p=w.slp||w.hpa;b.innerHTML='Weather: '+f+' &deg;F ('+w.temp_c.toFixed(1)+' &deg;C)'+(w.hum!=null?' &middot; '+w.hum+'% humidity':'')+
+(p?' &middot; '+(p*0.02953).toFixed(2)+' inHg'+(w.slp?'':' (here, not sea level)'):'')+(w.trend?' &middot; pressure '+w.trend+' (3 h)':'')}
+let NOTE='',NDIRTY=false,NTIMER=0;const NLOCAL=['localhost','127.0.0.1'].includes(location.hostname);
+async function notesLoad(){const j=await (await fetch('/notes')).json();$('noteed').style.display=j.editor&&NLOCAL?'block':'none';const L=$('notelist');L.innerHTML='';
+(j.notes||[]).forEach(n=>{const b=document.createElement('button');b.className='adv';if(n.name===NOTE)b.style.borderColor='#2f9e5b';
+b.innerHTML=esc(n.title)+'<small>'+esc(n.t)+(n.name===NOTE?' \u00b7 open now':'')+'</small>';b.onclick=()=>noteOpen(n.name);L.appendChild(b)});
+if(!(j.notes||[]).length)L.innerHTML='<div class="info">No saved notes yet.</div>'}
+function noteState(t){$('notestate').textContent=t}
+function noteDirty(){NDIRTY=true;noteState('not saved yet');clearTimeout(NTIMER);NTIMER=setTimeout(()=>{if($('notetxt').value.trim())noteSave(true)},5000)}
+async function noteSave(auto){clearTimeout(NTIMER);const t=$('notetxt').value;if(!t.trim()){if(!auto)msg('The note is empty','bad');return false}
+const j=await post('/notes',{action:'save',name:NOTE,text:t});if(j.error){msg(j.error,'bad');return false}
+NOTE=j.name;NDIRTY=false;noteState('saved '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}));if(!auto)msg('Note saved','ok');notesLoad();return true}
+async function noteOpen(n){if(NDIRTY&&!await noteSave(true))return;const j=await post('/notes',{action:'open',name:n});if(j.error)return msg(j.error,'bad');
+NOTE=n;NDIRTY=false;$('notetxt').value=j.text;noteState('saved');notesLoad();$('notetxt').scrollIntoView({block:'center'})}
+async function noteNew(){if(NDIRTY&&!await noteSave(true))return;NOTE='';$('notetxt').value='';noteState('new note');notesLoad();$('notetxt').focus()}
+async function noteLog(){if((NDIRTY||!NOTE)&&!await noteSave(true))return;const j=await post('/notes',{action:'log',name:NOTE});msg(j.error||'Logged: '+j.note,j.error?'bad':'ok')}
+async function noteEdit(){if((NDIRTY||!NOTE)&&!await noteSave(true))return;const j=await post('/notes',{action:'edit',name:NOTE});
+msg(j.error||'Opening in the Text Editor. Save there, then tap the note here to see the change.',j.error?'bad':'ok')}
+notesLoad();
+let MSIG='';async function meshLoad(){const j=await (await fetch('/mesh')).json();$('meshbox').style.display=j.setup?'block':'none';if(!j.setup)return;meshScripts();
+$('meshinfo').textContent=j.error&&!j.msgs?j.error:j.connected?'Connected'+(j.me?' to '+j.me:'')+'. Newest first. Tap Log on a message to put it in the ICS-214 log.':'The Meshtastic radio is not connected. Is it plugged in and turned on?';
+const sg=JSON.stringify(j.msgs)+JSON.stringify(NET.shift?NET.stations:0);if(sg===MSIG)return;MSIG=sg;const L=$('meshlist');L.innerHTML='';
+(j.msgs||[]).slice().reverse().forEach(m=>{const d=document.createElement('div');d.className='info';d.style.cssText='background:#1b1e24;border-radius:12px;padding:12px;font-size:18px;color:#e5e7eb';
+const t=new Date(m.t*1000);d.innerHTML='<b>'+(m.mine?'You':esc(m.name))+(m.dm?' (to you only)':'')+'</b> '+p2(t.getHours())+':'+p2(t.getMinutes())+'<br>'+esc(m.text)+' ';
+const b=document.createElement('button');b.className=m.logged?'':'adv';b.style.cssText='min-height:48px;margin-top:8px;width:100%';b.innerHTML=m.logged?'In the ICS-214 log &#10003;':'Log it in ICS-214';
+b.onclick=async()=>{if(m.logged)return;const k=await post('/mesh',{log:m.id});if(k.error)return msg(k.error,'bad');msg('Mesh message logged','ok');meshLoad()};d.appendChild(b);
+const c=!m.mine&&(m.name.toUpperCase().match(/\\b[A-Z0-9]{1,3}\\d[A-Z]{1,4}\\b/)||[])[0],r=c&&NET.shift&&(NET.stations||[]).find(x=>x.call===c);
+if(r&&r.status!=='in'){const n=document.createElement('button');n.className='gw';n.style.cssText='min-height:48px;margin-top:8px;width:100%';
+n.innerHTML='Check in '+c+' on the net<small>'+esc(NET.shift)+'</small>';n.onclick=()=>netGo('checkin',c);d.appendChild(n)}L.appendChild(d)})}
+function esc(x){return String(x).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+async function meshSend(){const t=$('mtext').value.trim();if(!t)return msg('Type a message first','warn');const j=await post('/mesh',{text:t});
+if(j.error)return msg(j.error,'bad');$('mtext').value='';msg('Sent to the mesh','ok');meshLoad()}
+meshLoad();setInterval(meshLoad,10000);
 async function seen(){openPat();await post('/mail_seen');load()}
 let INC={list:[],current:''},ISEL='';const FN=['Coordination','Tactical','Support','Command','Air-ground','Other'];
 async function incLoad(){INC=await (await fetch('/incidents')).json();const s=$('incsel');s.innerHTML='';
@@ -867,12 +1372,21 @@ async function incDel(){if(!IOLD)return $('incform').style.display='none';if(!co
 const j=await post('/incidents',{action:'delete',name:IOLD});msg(j.ok?'Incident deleted':j.error,j.ok?'ok':'bad');$('incform').style.display='none';ISEL='';incLoad()}
 async function netLoad(){const j=await (await fetch('/net')).json();
 if(j.error){$('netinfo').textContent=j.error;$('netstart').style.display=$('netrun').style.display='none';return}
-const run=!!j.shift,st=j.stations||[];$('netstart').style.display=run?'none':'grid';$('netrun').style.display=run?'block':'none';
+NET=j;const run=!!j.shift,st=j.stations||[];$('netstart').style.display=run?'none':'grid';$('netrun').style.display=run?'block':'none';
 const tm=$('netteam');if(!tm.options.length)(j.teams||['Net roster']).forEach(t=>{const o=document.createElement('option');o.value=t;o.textContent='Team: '+t;tm.appendChild(o)});
 if(!run){$('netinfo').textContent='No net running. Type a name, pick the team, then Start the net.';return}
 const on=st.filter(s=>s.status==='in').length;$('netinfo').textContent=j.shift+' (team '+(j.team||'Net roster')+'): '+on+' checked in. Tap a call to check it in (tap again to check out).';
+if(j.sort)$('nsort').value=j.sort;netShow();MSIG='';meshLoad()}
+let NET={stations:[]};
+function netHits(){const f=$('nfind').value.trim().toUpperCase();return (NET.stations||[]).filter(s=>!f||(s.call+' '+s.name+' '+s.role).toUpperCase().includes(f))}
+function netShow(){const st=netHits(),all=(NET.stations||[]).length,f=$('nfind').value.trim(),nf=$('nfound');
+nf.style.display=f?'block':'none';nf.textContent=st.length?st.length+' of '+all+' stations match "'+f+'"'+(st.length===1?'. Press Enter or tap it to check in.':''):'No station matches "'+f+'". Type the full call in the Callsign box below to log a visitor.';
 const g=$('roster');g.innerHTML='';st.forEach(s=>{const b=document.createElement('button');if(s.status==='in')b.className='in';
-b.innerHTML=s.call+'<small>'+(s.role?s.role+' &middot; ':'')+(s.status?s.status+' '+s.at:(s.name||'&nbsp;'))+'</small>';b.onclick=()=>netGo('checkin',s.call);g.appendChild(b)})}
+b.innerHTML=s.call+'<small>'+(s.role?s.role+' &middot; ':'')+(s.status?s.status+' '+s.at:(s.name||'&nbsp;'))+'</small>';b.onclick=()=>netTap(s.call);g.appendChild(b)})}
+function netTap(c){if($('nfind').value){$('nfind').value=''}netGo('checkin',c)}
+function netFindGo(){const h=netHits();if(h.length===1)netTap(h[0].call);else msg(h.length?'More than one match: keep typing or tap one':'No match','warn')}
+async function netSort(){const j=await post('/net',{action:'sort',team:NET.team||'',sort:$('nsort').value});
+if(j.error)msg(j.error,'bad');else msg('Buttons sorted '+{suffix:'by suffix',team:'in team order',call:'by call sign'}[j.sort]+' for team '+j.team,'ok');netLoad()}
 async function netGo(a,call,note){if(a==='end'&&!confirm('End the net now? The log is kept.'))return;
 const j=await post('/net',{action:a,call:call,note:note,name:$('netname').value,team:$('netteam').value});
 if(j.error)msg(j.error,'bad');else msg(a==='checkin'?j.call+' '+j.note:a==='note'?'Note logged for '+(call||'the net'):a==='start'?'Net started':'Net ended','ok');netLoad()}
@@ -957,7 +1471,7 @@ vb.innerHTML='12 V SUPPLY '+(r?'VERY LOW: ':'LOW: ')+p.supply_v.toFixed(1)+' V<s
 const y=j.yeti,yb=$('yeti');if(y){s+=y.ok?'<br>Yeti '+Math.round(y.pct)+'% &middot; in '+Math.round(y.win)+' W &middot; out '+Math.round(y.wout)+' W':'<br><span class="warn">Yeti not answering on WiFi</span>';
 if(y.ok&&y.pct<=y.warn){const r=y.pct<=y.warn/2;yb.className='banner '+(r?'red':'amber');yb.style.display='block';
 yb.innerHTML='YETI BATTERY '+(r?'VERY LOW: ':'LOW: ')+Math.round(y.pct)+'%<small>'+(y.win>5?'Charging at '+Math.round(y.win)+' W.':'Put out the solar panels or plug the Yeti in.')+(y.mins>0?' About '+Math.floor(y.mins/60)+' h '+(y.mins%60)+' min left at this load.':'')+'</small>'}else yb.style.display='none'}else yb.style.display='none';
-OFS=j.now*1000-Date.now();if(INC.list.length)incShow();$('clockw').style.display=j.clock_ok===false?'block':'none';showJob(j.job);showSync(j.sync,j.now);const ml=$('mail');if(j.mail.n>0){ml.style.display='block';ml.innerHTML='&#9993; '+j.mail.n+' NEW MESSAGE'+(j.mail.n>1?'S':'')+
+OFS=j.now*1000-Date.now();if(INC.list.length)incShow();$('clockw').style.display=j.clock_ok===false?'block':'none';showJob(j.job);showSync(j.sync,j.now);gpsShow(j.gps);wxShow(j.weather);if(SITE!=='t14')touchShow();const ml=$('mail');if(j.mail.n>0){ml.style.display='block';ml.innerHTML='&#9993; '+j.mail.n+' NEW MESSAGE'+(j.mail.n>1?'S':'')+
 '<small>Came in through '+j.mail.call+'. Tap here to read them.</small>'}else ml.style.display='none';
 $('s').innerHTML=s;$('pw').innerHTML=j.pw_saved?'':'<span class="warn">Pat asks for the Winlink password</span>';
 $('lvl').textContent='Packet audio level: '+(j.level===null?'no packets heard yet':j.level+' (aim 30-50)'+(j.level_age>600?', old':''));
@@ -1024,6 +1538,30 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, ics("/roster"))
         if self.path == "/tools":
             return self._send(200, elmhr_tools.info())
+        if self.path == "/notes":
+            return self._send(200, notes_list())
+        if not T14 and self.path == "/sensors":
+            return self._send(200, sensors())
+        if not T14 and self.path == "/sensors_boot":       # startup card: once per Pi start, on the Pi's own screen
+            seen = os.path.expanduser("~/elmhr/.sensors-shown")
+            try:
+                done = open(seen).read().strip() == boot_id()
+            except OSError:
+                done = False
+            if done or self.client_address[0] not in ("127.0.0.1", "::1"):
+                return self._send(200, {"show": False})
+            r = sensors()
+            with open(seen, "w") as f:
+                f.write(boot_id() + "\n")
+            return self._send(200, {"show": any(x["state"] != "off" for x in r["sensors"]), **r})
+        if self.path == "/meshscripts":
+            j = ics("/scripts")
+            try:
+                return self._send(200, {"scripts": json.loads(j.get("scriptsjson", "[]"))})
+            except ValueError:
+                return self._send(200, {"scripts": []})
+        if self.path == "/mesh":
+            return self._send(200, mesh())
         if self.path == "/incidents":
             return self._send(200, elmhr_ics205.load_all())
         if self.path.startswith("/prop/"):
@@ -1060,7 +1598,17 @@ class H(BaseHTTPRequestHandler):
             if self.path == "/net":
                 return self._send(200, net(b))
             if self.path == "/tools":
-                return self._send(200, elmhr_tools.start(b, pat_cfg().get("locator", "")))
+                return self._send(200, elmhr_tools.start(b, here_locator()))
+            if self.path == "/mesh":
+                return self._send(200, mesh(b))
+            if self.path == "/wxlog":
+                return self._send(200, wx_log())
+            if self.path == "/notes":
+                return self._send(200, notes(b, self.client_address[0] in ("127.0.0.1", "::1")))
+            if self.path == "/meshscript":
+                return self._send(200, mesh_script(b))
+            if not T14 and self.path == "/usb":
+                return self._send(200, usb_copy())
             if self.path == "/spots":
                 return self._send(200, elmhr_tools.save_spot(b, pat_cfg().get("locator", "")))
             if not T14 and self.path == "/stockup":
@@ -1072,7 +1620,7 @@ class H(BaseHTTPRequestHandler):
             if T14 and self.path == "/varaver":
                 return self._send(200, vara_pick(b))
             if T14 and self.path == "/patweb":
-                return self._send(200, t14_patweb())
+                return self._send(200, t14_patweb(b))
             if T14 and self.path in ("/exit", "/clock", "/shutdown"):
                 return self._send(403, {"error": "Not on the T14"})
             if self.path == "/exit":                # only from the Pi's own screen, no PIN needed
@@ -1105,4 +1653,6 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     print("[gokit] ELMHR go-kit menu on :%d (user %s)" % (PORT, USER), flush=True)
+    if not T14:
+        threading.Thread(target=gps_watch, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()

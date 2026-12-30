@@ -294,9 +294,68 @@ command -v fake-hwclock >/dev/null && fake-hwclock save >/dev/null 2>&1
 date
 CLK
 sudo chmod 755 /usr/local/bin/elmhr-setclock
+# Touchscreen on/off helper (Advanced on the menu): mouse and keyboard keep working
+sudo tee /usr/local/bin/elmhr-touch >/dev/null <<'TCH'
+#!/bin/sh
+# elmhr-touch on|off -- off makes the desktop ignore touchscreens (after a restart); on undoes it
+R=/etc/udev/rules.d/90-elmhr-touch-off.rules
+case "$1" in
+  off) echo 'ENV{ID_INPUT_TOUCHSCREEN}=="1", ENV{LIBINPUT_IGNORE_DEVICE}="1"' > $R ;;
+  on)  rm -f $R ;;
+  *) echo "usage: elmhr-touch on|off"; exit 2 ;;
+esac
+udevadm control --reload 2>/dev/null; udevadm trigger --subsystem-match=input --action=change 2>/dev/null
+exit 0
+TCH
+sudo chmod 755 /usr/local/bin/elmhr-touch
+sudo tee /usr/local/bin/elmhr-usb >/dev/null <<'USB'
+#!/usr/bin/python3
+"""elmhr-usb mount | eject MOUNTPOINT -- the go-kit menu's "Copy to a USB stick" (USB sticks only, never the boot disk)"""
+import json, os, pwd, subprocess, sys
+def parts():
+    d = json.loads(subprocess.run(["lsblk", "-J", "-p", "-o", "NAME,TRAN,TYPE,FSTYPE,MOUNTPOINTS,LABEL,SIZE"], capture_output=True, text=True).stdout or "{}")
+    for disk in d.get("blockdevices", []):
+        if disk.get("tran") != "usb" or disk.get("type") != "disk":
+            continue
+        kids = disk.get("children") or [disk]
+        mps = [m for k in kids for m in (k.get("mountpoints") or []) if m]
+        if any(m == "/" or m.startswith("/boot") for m in mps):
+            continue
+        for k in kids:
+            if k.get("fstype") in ("vfat", "exfat", "ntfs", "ext4"):
+                yield k
+u = pwd.getpwnam(os.environ.get("SUDO_USER") or "root")
+cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+if cmd == "mount":
+    p = next(parts(), None)
+    if not p:
+        print(json.dumps({"error": "No USB stick found. Plug one in (FAT, exFAT, NTFS or ext4) and tap again."})); sys.exit(0)
+    mp = next((m for m in (p.get("mountpoints") or []) if m), "")
+    if not mp:
+        mp = "/mnt/elmhr-usb"; os.makedirs(mp, exist_ok=True)
+        o = ["-o", "uid=%d,gid=%d,umask=022" % (u.pw_uid, u.pw_gid)] if p["fstype"] != "ext4" else []
+        r = subprocess.run(["mount"] + o + [p["name"], mp], capture_output=True, text=True)
+        if r.returncode:
+            print(json.dumps({"error": "Could not open the USB stick: " + r.stderr.strip()[-120:]})); sys.exit(0)
+    d = os.path.join(mp, "ELMHR"); os.makedirs(d, exist_ok=True); os.chown(d, u.pw_uid, u.pw_gid)
+    print(json.dumps({"mp": mp, "dir": d, "label": p.get("label") or p.get("size") or "USB stick"}))
+elif cmd == "eject" and len(sys.argv) > 2 and any(sys.argv[2] in (p.get("mountpoints") or []) for p in parts()):
+    subprocess.run(["sync"]); r = subprocess.run(["umount", sys.argv[2]], capture_output=True, text=True)
+    print(json.dumps({"ok": r.returncode == 0, "error": r.stderr.strip()[-120:]}))
+else:
+    print(json.dumps({"error": "usage: elmhr-usb mount | eject MOUNTPOINT"}))
+USB
+sudo chmod 755 /usr/local/bin/elmhr-usb
+# USB GPS (optional): gpsd finds it when plugged in; the menu shows the position and sets the clock from it
+# Only u-blox GPS dongles (e.g. VK-162): gpsd's own rules would also grab CP210x radio cables like the IC-7100's
+printf '# ELMHR: replaces gpsd'"'"'s rules so gpsd never opens the radio'"'"'s USB port. u-blox GPS only.\nACTION=="add", SUBSYSTEM=="tty", ATTRS{idVendor}=="1546", SYMLINK+="gps%%n", TAG+="systemd", ENV{SYSTEMD_WANTS}="gpsdctl@%%k.service"\n' | sudo tee /etc/udev/rules.d/60-gpsd.rules >/dev/null
+sudo udevadm control --reload 2>/dev/null
+sudo apt-get install -y gpsd gpsd-clients >/dev/null || bad "gpsd did not install (only needed for a USB GPS)"
+printf '# ELMHR: USB GPS found automatically when plugged in\nSTART_DAEMON="true"\nUSBAUTO="true"\nDEVICES=""\nGPSD_OPTIONS="-n"\n' | sudo tee /etc/default/gpsd >/dev/null
+sudo systemctl enable --now gpsd.socket >/dev/null 2>&1; sudo systemctl restart gpsd 2>/dev/null
 sudo tee /etc/sudoers.d/elmhr-gokit >/dev/null <<EOF
 # ELMHR go-kit menu: the only root actions its buttons may run
-$U ALL=(root) NOPASSWD: $SC start elmhr-direwolf, $SC restart elmhr-direwolf, $SC restart elmhr-rigctld, $SC restart pat@$U, $SD -h now, $SD -r now, /usr/local/bin/elmhr-setclock
+$U ALL=(root) NOPASSWD: $SC start elmhr-direwolf, $SC restart elmhr-direwolf, $SC restart elmhr-rigctld, $SC restart pat@$U, $SD -h now, $SD -r now, /usr/local/bin/elmhr-setclock, /usr/local/bin/elmhr-touch, /usr/local/bin/elmhr-usb
 EOF
 sudo chmod 440 /etc/sudoers.d/elmhr-gokit
 sudo visudo -cf /etc/sudoers.d/elmhr-gokit >/dev/null || { bad "sudoers check failed, removed it"; sudo rm -f /etc/sudoers.d/elmhr-gokit; }
@@ -330,10 +389,15 @@ while sleep 1; do
   case "$c" in
     start) pgrep -f YAAC.jar >/dev/null || ( cd "$HOME/YAAC" && nohup java -Xmx1g -jar YAAC.jar >/tmp/yaac.log 2>&1 & ) ;;
     stop)  pkill -f YAAC.jar ;;
+    edit:*) f=${c#edit:}   # a note from the menu's Notes section, opened in the Text Editor
+      case "$f" in "$HOME"/elmhr/notes/*.txt)
+        if command -v mousepad >/dev/null; then nohup mousepad "$f" >/dev/null 2>&1 & else nohup xdg-open "$f" >/dev/null 2>&1 & fi ;; esac ;;
   esac
 done
 YEOF
 chmod +x "$HOME/elmhr/yaac-helper.sh"
+mkdir -p "$HOME/elmhr/notes"; command -v mousepad >/dev/null || sudo apt-get install -y mousepad >/dev/null || true   # Text Editor for Notes
+pkill -f yaac-helper.sh 2>/dev/null; [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] && { nohup bash "$HOME/elmhr/yaac-helper.sh" >/dev/null 2>&1 & }   # new helper now, else at next start
 printf '[Desktop Entry]\nType=Application\nName=ELMHR YAAC helper\nExec=/bin/bash %s\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n' "$HOME/elmhr/yaac-helper.sh" > "$HOME/.config/autostart/elmhr-yaac-helper.desktop"
 case "$KIOSK" in
   n|N) rm -f "$HOME/.config/autostart/elmhr-kiosk.desktop" ;;
