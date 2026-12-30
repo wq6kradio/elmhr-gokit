@@ -9,6 +9,14 @@ See it first: **[picture tour](docs/picture-tour.pdf)** (19 pages from a real ki
 Copyright 2026 Don Chase, WQ6K. Free for non-commercial use (PolyForm Noncommercial 1.0.0, see LICENSE.md).
 Shared as-is: see **Known limits** and **Support** below.
 
+## Version
+The menu shows the version next to its title (e.g. **v1.24.1**); the same number is in the `VERSION` file.
+Small fixes add a third number (1.24.1, 1.24.2 ...); new features raise the middle one (1.25).
+
+- **1.24.1**: running install.sh again keeps the weather sensor, mesh radio and Yeti settings; a GPS already plugged in
+  is picked up straight away; the GPS satellite count no longer shows 0; weather-setup stops after 20 s with a wiring
+  hint instead of waiting forever; version number on the menu.
+
 ## What you get
 | Part | What it does | Address |
 |---|---|---|

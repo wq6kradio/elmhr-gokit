@@ -220,6 +220,7 @@ cp "$KIT"/gokit/{gokit-control.py,elmhr_collect.py,elmhr_tools.py,elmhr_ics205.p
 cp "$KIT/gokit/winlink-log.py" "$E/cwlp/winlink-log.py"
 chmod +x "$E/gokit-control.py" "$E/elmhr_collect.py" "$E/cwlp/winlink-log.py"
 OLDHAT=$(grep -o '^ELMHR_HAT=.*' "$E/gokit.env" 2>/dev/null | cut -d= -f2)
+cp "$E/gokit.env" "$E/gokit.env.old" 2>/dev/null || : > "$E/gokit.env.old"   # keep sensor/mesh/Yeti settings added later
 cat > "$E/gokit.env" <<EOF
 # ELMHR go-kit menu settings (sudo systemctl restart elmhr-gokit after a change)
 GOKIT_PIN=$PIN
@@ -235,6 +236,11 @@ ELMHR_HAT=$OLDHAT
 ELMHR_WARN_PCT=20
 ELMHR_SOC_CUTOFF=10
 EOF
+while IFS= read -r L; do                       # settings from weather-setup, mesh-setup, yeti-setup ... stay
+  K=${L%%=*}; case "$L" in ''|'#'*|*[!A-Za-z0-9_]*=*) continue;; esac
+  grep -q "^$K=" "$E/gokit.env" || echo "$L" >> "$E/gokit.env"
+done < "$E/gokit.env.old"
+rm -f "$E/gokit.env.old"
 chmod 600 "$E/gokit.env"
 cat > "$E/cwlp/influx.env" <<'EOF'
 # ELMHR: the ICS-214 kit's InfluxDB (open on this Pi only)
@@ -353,6 +359,7 @@ sudo udevadm control --reload 2>/dev/null
 sudo apt-get install -y gpsd gpsd-clients >/dev/null || bad "gpsd did not install (only needed for a USB GPS)"
 printf '# ELMHR: USB GPS found automatically when plugged in\nSTART_DAEMON="true"\nUSBAUTO="true"\nDEVICES=""\nGPSD_OPTIONS="-n"\n' | sudo tee /etc/default/gpsd >/dev/null
 sudo systemctl enable --now gpsd.socket >/dev/null 2>&1; sudo systemctl restart gpsd 2>/dev/null
+for G in /dev/gps*; do [ -e "$G" ] && sudo systemctl restart "gpsdctl@$(basename "$(readlink -f "$G")").service" 2>/dev/null; done   # GPS already plugged in
 sudo tee /etc/sudoers.d/elmhr-gokit >/dev/null <<EOF
 # ELMHR go-kit menu: the only root actions its buttons may run
 $U ALL=(root) NOPASSWD: $SC start elmhr-direwolf, $SC restart elmhr-direwolf, $SC restart elmhr-rigctld, $SC restart pat@$U, $SD -h now, $SD -r now, /usr/local/bin/elmhr-setclock, /usr/local/bin/elmhr-touch, /usr/local/bin/elmhr-usb

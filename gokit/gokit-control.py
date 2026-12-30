@@ -19,6 +19,7 @@ import elmhr_ics205  # noqa: E402  incident channel plans (ICS-205)
 
 USER = pwd.getpwuid(os.getuid()).pw_name
 T14 = os.environ.get("GOKIT_SITE", "pi") == "t14"          # same menu on the T14 (mouse), started by t14-screen.sh
+VERSION = "1.24.1"                                   # shown on the menu; bump for each release (1.24.2 ...)
 PORT = int(os.environ.get("GOKIT_PORT", "8091" if T14 else "8090"))
 PIN = os.environ.get("GOKIT_PIN", "")
 MAXKM = float(os.environ.get("GOKIT_MAXKM", "50"))
@@ -956,7 +957,7 @@ def status():
             "warn_pct": WARN_PCT, "off_pct": OFF_PCT, "alerts": ALERTS,
             "yeti": None if T14 else elmhr_tools.yeti(), "sync": None if T14 else last_sync(), "clock_ok": T14 or clock_checked(), "now": int(time.time()), "job": elmhr_tools.JOB,
             "pw_saved": bool(cfg.get("secure_login_password")), "call": cfg.get("mycall", ""), "manual": MANUAL,
-            "gps": None if T14 else gps_state(), "touch": T14 or not os.path.exists(TOUCH_OFF), "weather": weather()}
+            "gps": None if T14 else gps_state(), "touch": T14 or not os.path.exists(TOUCH_OFF), "weather": weather(), "ver": VERSION}
 
 
 def ics(path, body=None):
@@ -1085,7 +1086,7 @@ button.tool{background:#6b4a14}.subh{margin:14px 0 2px;color:#e6b35a;font-weight
 #toolfiles{padding:0 14px;display:grid;grid-template-columns:1fr 1fr;gap:8px}#toolfiles img{width:100%;max-height:420px;object-fit:contain;background:#fff;border-radius:8px}
 #toolfiles a{color:#8ab4ff;font-size:17px}.t14 .pionly{display:none!important}.t14only{display:none}.t14 .t14only{display:grid;margin-top:10px}
 .t14 button,.t14 .btn,.t14 select{cursor:pointer}</style></head><body>
-<header><h1>ELMHR Go-Kit <span id="call"></span></h1><div id="clk"></div><button class="nb" onclick="night()">Night</button></header>
+<header><h1>ELMHR Go-Kit <span id="call"></span> <small id="ver" style="font-size:.55em;opacity:.7"></small></h1><div id="clk"></div><button class="nb" onclick="night()">Night</button></header>
 <div id="bootsens" style="display:none;margin:10px 14px 0;border:3px solid #3a6ea5;border-radius:14px;padding:10px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b style="font:700 20px system-ui,sans-serif">Sensors at start-up</b><button class="adv" style="min-height:48px;width:auto;padding:0 18px" onclick="$('bootsens').style.display='none'">Hide</button></div><div id="bootlist" style="display:grid;gap:8px"></div></div>
 <div class="pionly"><div class="banner" id="yeti"></div><div class="banner" id="heat"></div><div class="banner" id="v12"></div><div class="banner" id="batt"></div><div class="banner gps" id="gps"></div><div class="banner gps" id="wx"></div><div class="btns" id="wxlogb" style="display:none;margin-top:10px"><button class="adv" onclick="wxLog()">Log the weather<small>puts the reading in the ICS-214 log</small></button></div></div><div class="banner" id="mail" onclick="seen()"></div><div id="onch" style="display:none;margin:10px 14px 0;padding:12px 18px;border-radius:14px;cursor:pointer" onclick="$('incsel').scrollIntoView({block:'center'})"></div><div class="banner amber pionly" id="clockw" onclick="ckOpen(1)" style="cursor:pointer">&#9888; The Pi has restarted and its clock has not been checked. Log times may be wrong.<small>Tap here to check the time.</small></div><div class="banner pionly" id="sync"></div>
 <div class="st"><div class="box"><div class="k">Radio</div><div class="v" id="f">-</div><div class="sm" id="m">-</div></div>
@@ -1454,7 +1455,7 @@ if(miss.length)t+='<br>&#9888; Not done: '+miss.join(', ');
 if(days>30)t+='<br>&#9888; Over a month old. Stock up again before deploying.';
 b.className='banner '+(miss.length||days>30||(y.missing||'').includes('clock')?'amber':'ok');b.innerHTML=t}
 let LBUSY=0,LFAIL=0;const LOST=()=>SITE==='t14'?'Lost contact with the screen program. Close this window and open ELMHR Go-Kit Screen (T14) again.':'Lost contact with the Pi. Is it turned on and on the same WiFi?';
-async function load(){if(LBUSY)return;LBUSY=1;try{const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),25000);const j=await (await fetch('/status',{signal:ac.signal})).json();clearTimeout(tm);ST=j;LFAIL=0;if($('msg').textContent===LOST())msg('');$('call').textContent=j.call?'\\u00b7 '+j.call:'';
+async function load(){if(LBUSY)return;LBUSY=1;try{const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),25000);const j=await (await fetch('/status',{signal:ac.signal})).json();clearTimeout(tm);ST=j;LFAIL=0;if($('msg').textContent===LOST())msg('');$('call').textContent=j.call?'\\u00b7 '+j.call:'';$('ver').textContent=j.ver?'v'+j.ver:'';
 if(j.manual){$('f').textContent='by hand';$('f').className='v';$('radiowrap').style.display='none'}else{
 $('f').textContent=j.freq?(j.freq/1e6).toFixed(3):'radio off?';$('f').className='v '+(j.freq?'':'bad');}
 $('m').textContent=j.manual?'tune the radio yourself':j.mode==='PKTFM'?'FM-D data (mic off)':j.mode==='FM'?'FM voice (mic on)':(j.mode||'-');
