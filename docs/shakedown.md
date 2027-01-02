@@ -20,6 +20,10 @@ Do this outdoors with the full kit. Tick each line; note anything odd with a pho
 - [ ] Unplug the GPS: the banner goes away within a minute
 
 ## 2. Meshtastic radio
+
+**Powered USB hub required:** plug the mesh radio into a hub with its own power supply, never straight into the Pi.
+- [ ] Plugged straight into the Pi: red MESH RADIO ON PI POWER banner appears; mesh-setup.sh refuses.
+- [ ] On the powered hub: banner gone, Check my sensors shows Mesh and USB power green.
 - [ ] Home WiFi with internet: `bash ~/elmhr-gokit/tools/mesh-setup.sh`, follow the unplug / plug steps
 - [ ] Ends with **Connected**; the menu has **Mesh messages (Meshtastic)**
 - [ ] Send a message from a phone on the mesh: it appears on the menu within a few seconds

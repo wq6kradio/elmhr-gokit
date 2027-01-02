@@ -23,6 +23,14 @@ NEW=$(comm -13 <(echo "$BEFORE" | sort) <(ls /dev/serial/by-id/ 2>/dev/null | so
 [ -n "$NEW" ] || { bad "No new USB port appeared. Try another USB cable (some are charge-only) and run again."; exit 1; }
 MP=/dev/serial/by-id/$NEW
 echo "Meshtastic radio: $MP"
+cp "$KIT/gokit/elmhr_usb.py" "$E/elmhr_usb.py"
+case "$(python3 "$E/elmhr_usb.py" "$MP")" in
+  powered) echo "On a powered USB hub: good." ;;
+  *) bad "The mesh radio is plugged straight into the Pi (or into a hub with no power supply)."
+     bad "The Pi's USB ports cannot power it: the screen blinks and the keyboard, mouse and radio cable drop out."
+     bad "Unplug it, plug it into a POWERED USB hub (a hub with its own power supply), then run this again."
+     exit 1 ;;
+esac
 sed -i '/^MESH_PORT=/d' "$E/gokit.env"; echo "MESH_PORT=$MP" >> "$E/gokit.env"
 sudo usermod -aG dialout "$U"
 

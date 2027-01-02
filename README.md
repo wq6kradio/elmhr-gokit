@@ -13,6 +13,9 @@ Shared as-is: see **Known limits** and **Support** below.
 The menu shows the version next to its title (e.g. **v1.24.1**); the same number is in the `VERSION` file.
 Small fixes add a third number (1.24.1, 1.24.2 ...); new features raise the middle one (1.25).
 
+- **1.24.4**: USB power guard: mesh radio must be on a powered USB hub (setup refuses otherwise); red banner if a mesh
+  radio is plugged straight into the Pi; USB POWER OVERLOAD banner; USB power card in Check my sensors.
+- **1.24.3**: the Pi keeps its system log across restarts (helps trace USB or power problems).
 - **1.24.2**: no more sideways scroll bar on the Pi screen.
 - **1.24.1**: running install.sh again keeps the weather sensor, mesh radio and Yeti settings; a GPS already plugged in
   is picked up straight away; the GPS satellite count no longer shows 0; weather-setup stops after 20 s with a wiring
@@ -99,7 +102,12 @@ with a "missing cookie" message. When a fixed Pat is released: `ELMHR_PAT_VERSIO
   Only u-blox GPS are picked up, so the GPS service never grabs the radio's USB cable.
   With a fix, the Winlink gateway list is sorted from where the kit is (after one **Stock up** or **Refresh gateway list**
   at home with this version), and blank locations in Field tools mean the GPS position.
-- **Meshtastic radio:** plug it into the Pi by USB, then `bash ~/elmhr-gokit/tools/mesh-setup.sh` (internet needed once).
+- **Meshtastic radio: a POWERED USB hub is required.** The Pi's USB ports cannot power a mesh radio (it charges its
+  battery and draws bursts on transmit): the Pi switches all USB ports off and on, the screen blinks and the keyboard,
+  mouse and radio cable drop out. Plug the mesh radio into a hub with its own power supply. Setup refuses a mesh radio
+  plugged straight into the Pi; the menu shows a red banner if one is plugged in later, and a USB POWER OVERLOAD banner
+  if the ports ever switch off (the Pi cannot switch one port off by itself, so unplug it).
+  Then plug it into the powered hub, then `bash ~/elmhr-gokit/tools/mesh-setup.sh` (internet needed once).
   It asks you to unplug and re-plug the mesh radio so the Pi learns its port and never opens the ham radio's cable.
   Net control can send a net script (Preamble, Closing...) to the mesh in one tap: filled in, split into up to 8 short
   numbered messages, 5 seconds apart.
@@ -149,6 +157,8 @@ Radio buttons: put your own list in `~/elmhr/gokit-modes.json` (same format as `
   coverage maps need internet.
 - **Big rosters:** the menu shows every station (use Find for 100+). The ICS-214 page shows the first 60 as buttons;
   type any other call in its Visitor box.
+- **Powered hub check:** a hub only reports that it *can* run on its own power; the Pi cannot see whether the hub's
+  adapter is actually plugged in. Keep it plugged in.
 - **GPS, Meshtastic and weather:** not yet tried on a real kit. GPS: u-blox USB only. Mesh: main channel and
   direct messages only. Weather: the sensor reads the air around it, so keep it out of the sun and away from the Pi.
 - **Optional hardware** (INA219, Yeti, PiSugar) code is included but has had little field use.

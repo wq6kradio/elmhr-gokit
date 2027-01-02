@@ -216,7 +216,7 @@ EOF
 (cd "$ICS" && sudo docker compose --env-file settings.env up -d) || bad "ICS-214 kit did not start - run again later (first start downloads about 1 GB)"
 
 say "7/10 go-kit menu, collector and settings"
-cp "$KIT"/gokit/{gokit-control.py,elmhr_collect.py,elmhr_tools.py,elmhr_ics205.py,battery.py,stock-up.sh} "$E/"
+cp "$KIT"/gokit/{gokit-control.py,elmhr_collect.py,elmhr_tools.py,elmhr_ics205.py,elmhr_usb.py,battery.py,stock-up.sh} "$E/"
 cp "$KIT/gokit/winlink-log.py" "$E/cwlp/winlink-log.py"
 chmod +x "$E/gokit-control.py" "$E/elmhr_collect.py" "$E/cwlp/winlink-log.py"
 OLDHAT=$(grep -o '^ELMHR_HAT=.*' "$E/gokit.env" 2>/dev/null | cut -d= -f2)
@@ -370,6 +370,8 @@ sudo mkdir -p /etc/systemd/journald.conf.d
 printf '[Journal]\nSystemMaxUse=100M\n' | sudo tee /etc/systemd/journald.conf.d/elmhr.conf >/dev/null
 sudo systemctl restart systemd-journald
 
+# keep the system log across restarts, so a problem in the field can still be traced after a reboot
+sudo mkdir -p /var/log/journal && sudo systemctl restart systemd-journald 2>/dev/null
 say "9/10 start everything (and at every power-up)"
 sudo systemctl daemon-reload
 UNITS="elmhr-direwolf pat@$U elmhr-gokit elmhr-collect.timer"

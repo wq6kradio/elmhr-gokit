@@ -7,14 +7,16 @@ Main channel (0) and direct messages to this radio. Listens on 127.0.0.1:8216 on
   POST /mesh {"text": "..."}      -> sends on the main channel
   POST /mesh {"logged": id}       -> marks a message as put in the ICS-214 log
 Settings (~/elmhr/gokit.env): MESH_PORT=/dev/serial/by-id/...  (only this port is ever opened)."""
-import json, os, threading, time
+import json, os, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = os.environ.get("MESH_PORT", "").strip()
 SAVE = os.path.expanduser("~/elmhr/mesh-messages.json")
 MAXLEN = 200                                   # Meshtastic text limit is about 228 bytes
 LOCK = threading.Lock()
-S = {"iface": None, "connected": False, "me": "", "myid": ""}
+S = {"iface": None, "connected": False, "me": "", "myid": "", "hub": ""}
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import elmhr_usb  # noqa: E402  the mesh radio must be on a powered USB hub
 try:
     MSGS = json.load(open(SAVE))[-100:]
 except (OSError, ValueError):
@@ -61,14 +63,17 @@ def run():
     pub.subscribe(on_text, "meshtastic.receive.text")
     pub.subscribe(on_lost, "meshtastic.connection.lost")
     while True:
-        if PORT and os.path.exists(PORT):
+        S["hub"] = elmhr_usb.hub_power(PORT) if PORT and os.path.exists(PORT) else ""
+        if S["hub"] in ("direct", "unpowered"):
+            print("[mesh] radio is on the Pi's own USB power (%s): not using it, use a powered USB hub" % S["hub"], flush=True)
+        elif PORT and os.path.exists(PORT):
             try:
                 iface = meshtastic.serial_interface.SerialInterface(devPath=PORT)
                 info = iface.getMyNodeInfo() or {}
                 S.update(iface=iface, connected=True, myid=(info.get("user") or {}).get("id", ""),
                          me=(info.get("user") or {}).get("longName", ""))
                 print("[mesh] connected to %s on %s" % (S["me"] or "radio", PORT), flush=True)
-                while S["connected"] and os.path.exists(PORT):
+                while S["connected"] and os.path.exists(PORT) and elmhr_usb.hub_power(PORT) == S["hub"]:
                     time.sleep(5)
                 try:
                     iface.close()
@@ -94,7 +99,7 @@ class H(BaseHTTPRequestHandler):
             return self._send(404, {"error": "not found"})
         with LOCK:
             msgs = list(MSGS[-50:])
-        self._send(200, {"connected": S["connected"], "port": PORT, "me": S["me"], "msgs": msgs})
+        self._send(200, {"connected": S["connected"], "port": PORT, "me": S["me"], "hub": S["hub"], "msgs": msgs})
 
     def do_POST(self):
         try:
@@ -114,6 +119,8 @@ class H(BaseHTTPRequestHandler):
         if len(text.encode()) > MAXLEN:
             return self._send(400, {"error": "Message too long for the mesh: keep it under %d letters" % MAXLEN})
         if not S["connected"]:
+            if S["hub"] in ("direct", "unpowered"):
+                return self._send(503, {"error": "The mesh radio is on the Pi's own USB power. Unplug it and use a powered USB hub."})
             return self._send(503, {"error": "The Meshtastic radio is not connected. Is it plugged in and on?"})
         try:
             S["iface"].sendText(text)

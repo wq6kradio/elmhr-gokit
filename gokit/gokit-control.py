@@ -16,10 +16,11 @@ sys.path.insert(0, HERE)
 import elmhr_collect  # noqa: E402  power() lives there (same folder)
 import elmhr_tools  # noqa: E402  field tools (SPLAT!, VOACAP) and the Yeti reading
 import elmhr_ics205  # noqa: E402  incident channel plans (ICS-205)
+import elmhr_usb  # noqa: E402  USB power guard (mesh radio must be on a powered hub)
 
 USER = pwd.getpwuid(os.getuid()).pw_name
 T14 = os.environ.get("GOKIT_SITE", "pi") == "t14"          # same menu on the T14 (mouse), started by t14-screen.sh
-VERSION = "1.24.2"                                   # shown on the menu; bump for each release (1.24.2 ...)
+VERSION = "1.24.4"                                   # shown on the menu; bump for each release (1.24.2 ...)
 PORT = int(os.environ.get("GOKIT_PORT", "8091" if T14 else "8090"))
 PIN = os.environ.get("GOKIT_PIN", "")
 MAXKM = float(os.environ.get("GOKIT_MAXKM", "50"))
@@ -907,8 +908,14 @@ def sensors():
         else:
             res.append(("Weather", "ok", "Working: %d F, %d%% humidity, %.2f inHg at the kit"
                         % (round(w["temp_c"] * 9 / 5 + 32), w["hum"], w["hpa"] * 0.02953)))
-    if not os.environ.get("MESH_PORT"):
-        res.append(("Mesh radio", "off", "Not set up (bash ~/elmhr-gokit/tools/mesh-setup.sh)"))
+    mp = os.environ.get("MESH_PORT", "")
+    hub = elmhr_usb.hub_power(mp) if mp and os.path.exists(mp) else ""
+    if not mp:
+        w = elmhr_usb.warning()
+        res.append(("Mesh radio", "bad", w) if w else ("Mesh radio", "off", "Not set up (bash ~/elmhr-gokit/tools/mesh-setup.sh)"))
+    elif hub in ("direct", "unpowered"):
+        res.append(("Mesh radio", "bad", "Plugged %s. Unplug it and use a powered USB hub: the Pi's USB power is not enough"
+                    % ("straight into the Pi" if hub == "direct" else "into a hub with no power supply")))
     else:
         m = mesh()
         if m.get("error") and "not running" in m["error"]:
@@ -917,6 +924,10 @@ def sensors():
             res.append(("Mesh radio", "bad", "Set up, but the Meshtastic radio is not connected: is it plugged in and on?"))
         else:
             res.append(("Mesh radio", "ok", "Connected" + (" as %s" % m["me"] if m.get("me") else "")))
+    n = elmhr_usb.overloads()
+    res.append(("USB power", "bad", "Overloaded %d time(s) since the Pi started: the USB ports switched off and on. "
+                "Something draws too much power (a mesh radio or charging device): put it on a powered USB hub" % n)
+               if n else ("USB power", "ok", "No overloads since the Pi started"))
     return {"sensors": [{"name": a, "state": b, "text": c} for a, b, c in res]}
 
 
@@ -957,7 +968,8 @@ def status():
             "warn_pct": WARN_PCT, "off_pct": OFF_PCT, "alerts": ALERTS,
             "yeti": None if T14 else elmhr_tools.yeti(), "sync": None if T14 else last_sync(), "clock_ok": T14 or clock_checked(), "now": int(time.time()), "job": elmhr_tools.JOB,
             "pw_saved": bool(cfg.get("secure_login_password")), "call": cfg.get("mycall", ""), "manual": MANUAL,
-            "gps": None if T14 else gps_state(), "touch": T14 or not os.path.exists(TOUCH_OFF), "weather": weather(), "ver": VERSION}
+            "gps": None if T14 else gps_state(), "touch": T14 or not os.path.exists(TOUCH_OFF), "weather": weather(), "ver": VERSION,
+            "usbw": "" if T14 else elmhr_usb.warning(os.environ.get("MESH_PORT", "")), "usbover": 0 if T14 else elmhr_usb.overloads()}
 
 
 def ics(path, body=None):
@@ -1088,7 +1100,7 @@ button.tool{background:#6b4a14}.subh{margin:14px 0 2px;color:#e6b35a;font-weight
 .t14 button,.t14 .btn,.t14 select{cursor:pointer}</style></head><body>
 <header><h1>ELMHR Go-Kit <span id="call"></span> <small id="ver" style="font-size:.55em;opacity:.7"></small></h1><div id="clk"></div><button class="nb" onclick="night()">Night</button></header>
 <div id="bootsens" style="display:none;margin:10px 14px 0;border:3px solid #3a6ea5;border-radius:14px;padding:10px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b style="font:700 20px system-ui,sans-serif">Sensors at start-up</b><button class="adv" style="min-height:48px;width:auto;padding:0 18px" onclick="$('bootsens').style.display='none'">Hide</button></div><div id="bootlist" style="display:grid;gap:8px"></div></div>
-<div class="pionly"><div class="banner" id="yeti"></div><div class="banner" id="heat"></div><div class="banner" id="v12"></div><div class="banner" id="batt"></div><div class="banner gps" id="gps"></div><div class="banner gps" id="wx"></div><div class="btns" id="wxlogb" style="display:none;margin-top:10px"><button class="adv" onclick="wxLog()">Log the weather<small>puts the reading in the ICS-214 log</small></button></div></div><div class="banner" id="mail" onclick="seen()"></div><div id="onch" style="display:none;margin:10px 14px 0;padding:12px 18px;border-radius:14px;cursor:pointer" onclick="$('incsel').scrollIntoView({block:'center'})"></div><div class="banner amber pionly" id="clockw" onclick="ckOpen(1)" style="cursor:pointer">&#9888; The Pi has restarted and its clock has not been checked. Log times may be wrong.<small>Tap here to check the time.</small></div><div class="banner pionly" id="sync"></div>
+<div class="pionly"><div class="banner red" id="usbw"></div><div class="banner red" id="usbo" style="cursor:pointer" onclick="USBHIDE=USBN;this.style.display='none'"></div><div class="banner" id="yeti"></div><div class="banner" id="heat"></div><div class="banner" id="v12"></div><div class="banner" id="batt"></div><div class="banner gps" id="gps"></div><div class="banner gps" id="wx"></div><div class="btns" id="wxlogb" style="display:none;margin-top:10px"><button class="adv" onclick="wxLog()">Log the weather<small>puts the reading in the ICS-214 log</small></button></div></div><div class="banner" id="mail" onclick="seen()"></div><div id="onch" style="display:none;margin:10px 14px 0;padding:12px 18px;border-radius:14px;cursor:pointer" onclick="$('incsel').scrollIntoView({block:'center'})"></div><div class="banner amber pionly" id="clockw" onclick="ckOpen(1)" style="cursor:pointer">&#9888; The Pi has restarted and its clock has not been checked. Log times may be wrong.<small>Tap here to check the time.</small></div><div class="banner pionly" id="sync"></div>
 <div class="st"><div class="box"><div class="k">Radio</div><div class="v" id="f">-</div><div class="sm" id="m">-</div></div>
 <div class="box"><div class="k">Systems</div><div class="sm" id="s">checking...</div><div class="sm" id="pw"></div></div></div>
 <div class="msg" id="msg"></div>
@@ -1309,7 +1321,7 @@ async function noteLog(){if((NDIRTY||!NOTE)&&!await noteSave(true))return;const 
 async function noteEdit(){if((NDIRTY||!NOTE)&&!await noteSave(true))return;const j=await post('/notes',{action:'edit',name:NOTE});
 msg(j.error||'Opening in the Text Editor. Save there, then tap the note here to see the change.',j.error?'bad':'ok')}
 notesLoad();
-let MSIG='';async function meshLoad(){const j=await (await fetch('/mesh')).json();$('meshbox').style.display=j.setup?'block':'none';if(!j.setup)return;meshScripts();
+let USBN=0,USBHIDE=0,MSIG='';async function meshLoad(){const j=await (await fetch('/mesh')).json();$('meshbox').style.display=j.setup?'block':'none';if(!j.setup)return;meshScripts();
 $('meshinfo').textContent=j.error&&!j.msgs?j.error:j.connected?'Connected'+(j.me?' to '+j.me:'')+'. Newest first. Tap Log on a message to put it in the ICS-214 log.':'The Meshtastic radio is not connected. Is it plugged in and turned on?';
 const sg=JSON.stringify(j.msgs)+JSON.stringify(NET.shift?NET.stations:0);if(sg===MSIG)return;MSIG=sg;const L=$('meshlist');L.innerHTML='';
 (j.msgs||[]).slice().reverse().forEach(m=>{const d=document.createElement('div');d.className='info';d.style.cssText='background:#1b1e24;border-radius:12px;padding:12px;font-size:18px;color:#e5e7eb';
@@ -1465,6 +1477,9 @@ if(p.undervolt)s+='<br><span class="bad">LOW POWER: check the supply</span>';
 if(p.batt_pct!=null)s+='<br>Battery '+Math.round(p.batt_pct)+'%'+(p.plugged?' (charging)':'');if(p.temp_c!=null)s+=(p.temp_c>75?'<br><span class="warn">':'<br><span>')+'Pi '+Math.round(p.temp_c)+'&deg;C</span>';
 const bt=$('batt');if(p.batt_pct!=null&&!p.plugged&&p.batt_pct<=j.warn_pct){bt.style.display='block';
 bt.innerHTML='BATTERY LOW: '+Math.round(p.batt_pct)+'%<small>Plug in power now. The Pi shuts itself down safely at '+Math.round(j.off_pct)+'%.</small>'}else bt.style.display='none';
+if(j.usbw!=null){const w=$('usbw');w.style.display=j.usbw?'block':'none';if(j.usbw)w.innerHTML='&#9888; MESH RADIO ON PI POWER<small>'+esc(j.usbw)+'</small>';
+USBN=j.usbover||0;const o=$('usbo');o.style.display=USBN>USBHIDE?'block':'none';
+if(USBN>USBHIDE)o.innerHTML='&#9888; USB POWER OVERLOAD ('+USBN+'x since start)<small>The Pi switched its USB ports off and on. Something draws too much power: put the mesh radio or any charging device on a powered USB hub. If the keyboard or mouse stopped working, restart the Pi. Tap to hide.</small>'}
 const A=j.alerts,ht=$('heat'),vb=$('v12');if(p.supply_v!=null)s+='<br>12 V supply '+p.supply_v.toFixed(1)+' V';
 if(p.temp_c!=null&&p.temp_c>=A.heat_warn){const r=p.temp_c>=A.heat_red;ht.className='banner '+(r?'red':'amber');ht.style.display='block';
 ht.innerHTML=(r?'PI TOO HOT: ':'PI GETTING HOT: ')+Math.round(p.temp_c)+'&deg;C<small>'+(r?'Open the case lid now and get air to the Pi. It slows down to protect itself.':'Open the case lid or move the kit out of the sun.')+'</small>'}else ht.style.display='none';
